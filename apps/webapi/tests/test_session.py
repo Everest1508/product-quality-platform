@@ -265,7 +265,8 @@ class SchemaTest(WebCase):
         self.login()
         r = self.c.get(BASE + "schema/", HTTP_ACCEPT="application/vnd.oai.openapi+json")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(sorted(json.loads(r.content)["paths"]), [LOGIN.replace("login/", ""), SWITCH, LOGIN, LOGOUT])
+        self.assertTrue({SESSION, SWITCH, LOGIN, LOGOUT} <= set(json.loads(r.content)["paths"]))
+        self.assertTrue(all(p.startswith(BASE) for p in json.loads(r.content)["paths"]))
 
     def test_schema_command_builds_without_warnings(self):
         out = StringIO()

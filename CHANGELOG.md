@@ -10,6 +10,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.91.0] "Anhinga" — 2026-11-26 · tickets reach the new web app, and sorting makes sense
+
+> In short: The new web app can now show tickets, and on the current pages you can search by ticket name while priority and status sort in a sensible order.
+
+### New
+
+- **The new web app can show tickets.** It can list, search and filter them and open one with its history and comments. It cannot change them yet, and people see only what they can see today.
+
+### Better
+
+- **Search finds ticket names like AUM-014.** The ticket lists and boards now match the name as well as the title.
+- **Priority and status sort in a sensible order.** Priority goes from low to critical instead of by spelling, and status follows the steps from open to closed. On a product's board, the most urgent cards now come first.
+
+### Fixed
+
+- **A broken filter link no longer crashes the ticket pages.** An address with a wrong product or person in it now shows no tickets.
+
 ## [1.90.0] "Zeledonia" — 2026-11-26 · the first piece of the new web app's connection
 
 > In short: The groundwork for a new, faster version of the team app is in place, starting with signing in, signing out and switching company.

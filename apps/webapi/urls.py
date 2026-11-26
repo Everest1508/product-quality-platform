@@ -2,7 +2,7 @@ from django.urls import path, re_path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.renderers import JSONRenderer
 
-from apps.webapi import session
+from apps.webapi import session, tickets
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
 
@@ -26,6 +26,11 @@ urlpatterns = [
     path("v1/session/login/", session.LoginView.as_view()),
     path("v1/session/logout/", session.LogoutView.as_view()),
     path("v1/session/company/", session.CompanySwitchView.as_view()),
+    path("v1/meta/", tickets.MetaView.as_view()),
+    path("v1/tickets/", tickets.TicketListView.as_view()),
+    path("v1/tickets/filters/", tickets.TicketFiltersView.as_view()),
+    path("v1/tickets/<int:pk>/", tickets.TicketDetailView.as_view()),
+    path("v1/tickets/<int:pk>/comments/", tickets.TicketCommentsView.as_view()),
     path("v1/schema/", SchemaView.as_view()),
     re_path(r"^.*$", not_found),  # must stay last
 ]

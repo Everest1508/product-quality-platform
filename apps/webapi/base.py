@@ -2,13 +2,13 @@
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.parsers import JSONParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts import throttle
-from apps.webapi.errors import exception_handler
+from apps.webapi.errors import ApiError, exception_handler
 
 
 class SessionAuth(SessionAuthentication):
@@ -68,3 +68,16 @@ class WebAPIView(APIView):
 
     def get_exception_handler(self):
         return exception_handler
+
+
+class HasCompany(BasePermission):
+    """Company data needs a company. Only a staff user without one gets this far without it."""
+
+    def has_permission(self, request, view):
+        if not request.company:
+            raise ApiError("no_company", "You are not in a company yet.", 403)
+        return True
+
+
+class CompanyAPIView(WebAPIView):
+    permission_classes = [IsAuthenticated, HasCompany]
