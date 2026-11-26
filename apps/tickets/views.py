@@ -6,22 +6,17 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 
 from apps.core.mixins import CompanyMemberRequiredMixin
-from apps.dashboards.service import log_activity
 from apps.products.access import (
     accessible_products,
     accessible_tickets,
     require_ticket_access,
-    user_has_product_access,
 )
 from apps.products.models import Product
-from apps.notifications import service
-from apps.notifications.models import Notification
-from apps.products.webhook import notify_ticket_assigned, notify_ticket_created, notify_ticket_status_changed
-from apps.tickets.forms import error_summary, TicketCommentForm, TicketCreateForm, TicketDeadlineForm, TicketEditForm
-from apps.tickets import mentions
-from apps.tickets.models import Ticket, TicketComment
-from apps.tickets.queries import OPEN_EXCLUDED, apply_ticket_filters, filter_status, sort_tickets, ticket_activity
 from apps.core.timefmt import t12
+from apps.tickets.forms import error_summary, TicketCommentForm, TicketCreateForm, TicketDeadlineForm, TicketEditForm
+from apps.tickets import mentions, service
+from apps.tickets.models import Ticket
+from apps.tickets.queries import OPEN_EXCLUDED, apply_ticket_filters, filter_status, sort_tickets, ticket_activity
 
 User = get_user_model()
 
@@ -121,30 +116,9 @@ class TicketCreateView(CompanyMemberRequiredMixin, View):
         form = TicketCreateForm(request.POST, company=request.company, user=request.user)
         if form.is_valid():
             ticket = form.save(commit=False)
-            ticket.company = request.company
-            ticket.created_by = request.user
-            ticket.source = "manual"
-            ticket.save()
-            assignees = list(form.cleaned_data["assignees"])
-            if ticket.product_id:
-                from apps.products.access import product_users
-                allowed = set(product_users(ticket.product, request.company).values_list("pk", flat=True))
-                skipped = [u for u in assignees if u.pk not in allowed]
-                assignees = [u for u in assignees if u.pk in allowed]
-                if skipped:
-                    names = ", ".join(u.get_full_name() or u.username for u in skipped)
-                    messages.warning(request, f"Not assigned (no access to {ticket.product.name}): {names}.")
-            ticket.set_assignees(assignees, actor=request.user)
-            notify_ticket_created(ticket)
-            log_activity(
-                request.company, "ticket_created",
-                f"Ticket {ticket.key} created",
-                description=ticket.title,
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": ticket.product_id},
-            )
+            skipped = service.create_ticket(ticket, request.company, request.user, form.cleaned_data["assignees"])
+            if skipped:
+                messages.warning(request, service.skipped_message(ticket, skipped))
             messages.success(request, f"Ticket {ticket.key} created.")
             return redirect("tickets:ticket_detail", pk=ticket.pk)
         messages.error(request, error_summary(form))
@@ -169,17 +143,9 @@ class TicketEditView(CompanyMemberRequiredMixin, View):
         require_ticket_access(request, ticket)
         form = TicketEditForm(request.POST, instance=ticket)
         if form.is_valid():
-            ticket = form.save()
-            ticket.set_assignees(form.cleaned_data["assignees"], actor=request.user)
-            log_activity(
-                request.company, "ticket_updated",
-                f"Ticket {ticket.key} updated",
-                description=ticket.title,
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": ticket.product_id},
-            )
+            ticket = form.save(commit=False)  # not the assignees yet, so the newly added ones get told
+            ticket.save()
+            service.finish_edit(ticket, request.company, request.user, form.cleaned_data["assignees"])
             messages.success(request, f"Ticket {ticket.key} updated.")
             url_name, kwargs = _ticket_redirect(ticket)
             return redirect(url_name, **kwargs)
@@ -235,17 +201,7 @@ class TicketPriorityView(CompanyMemberRequiredMixin, View):
         require_ticket_access(request, ticket)
         new_priority = request.POST.get("priority")
         if new_priority in dict(Ticket.Priority.choices):
-            old_priority = ticket.get_priority_display()
-            ticket.priority = new_priority
-            ticket.save(update_fields=["priority", "updated_at"])
-            log_activity(
-                request.company, "ticket_priority_changed",
-                f"Ticket {ticket.key} priority changed to {ticket.get_priority_display()}",
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": ticket.product_id, "from": old_priority, "to": ticket.get_priority_display()},
-            )
+            old_priority = service.change_priority(ticket, request.company, request.user, new_priority)
             messages.success(request, f"{ticket.key}: priority {old_priority} → {ticket.get_priority_display()}.")
 
         if request.headers.get("HX-Request") == "true":
@@ -273,32 +229,7 @@ class TicketStatusView(CompanyMemberRequiredMixin, View):
                 return JsonResponse({"ok": False, "error": msg}, status=400)
             messages.error(request, msg)
         else:
-            old_value = ticket.status
-            old_display = ticket.get_status_display()
-            ticket.transition_to(new_status, actor=request.user)
-            notify_ticket_status_changed(ticket, old_display)
-            service.notify_many(
-                ticket.watchers.all(),
-                company=request.company,
-                kind=Notification.Kind.COMMENT,
-                title=f"{ticket.key} moved to {ticket.get_status_display()}",
-                body=ticket.title,
-                url=f"/tickets/{ticket.pk}/",
-                actor=request.user,
-            )
-            log_activity(
-                request.company, "ticket_status_changed",
-                f"Ticket {ticket.key} status changed",
-                description=f"{old_display} → {ticket.get_status_display()}",
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": ticket.product_id, "from": old_value, "to": ticket.status},
-            )
-            from apps.dsr.service import needs_time_notice
-
-            done = f"{ticket.key}: status {old_display} → {ticket.get_status_display()}."
-            warning = needs_time_notice(request.company, request.user, ticket)
+            done, warning = service.change_status(ticket, request.company, request.user, new_status)
             if is_ajax:
                 return JsonResponse({"ok": True, "status": ticket.status, "message": done, "warning": warning})
             messages.success(request, done)
@@ -324,43 +255,9 @@ class TicketAssignView(CompanyMemberRequiredMixin, View):
         require_ticket_access(request, ticket)
         assignee_ids = request.POST.getlist("assignees")
 
-        old_assignees = set(ticket.assignees.values_list("pk", flat=True))
         old_status = ticket.status
-
-        if assignee_ids:
-            assignees = User.objects.filter(
-                pk__in=assignee_ids,
-                memberships__company=request.company,
-            )
-            ticket.set_assignees(assignees, actor=request.user)
-            if ticket.status == "open":
-                ticket.status = "assigned"
-                ticket.save(update_fields=["status", "updated_at"])
-        else:
-            ticket.set_assignees([])
-            if ticket.status == "assigned":
-                ticket.status = "open"
-                ticket.save(update_fields=["status", "updated_at"])
-
-        new_assignees = set(ticket.assignees.values_list("pk", flat=True))
-        names = ", ".join(
-            a.get_full_name() or a.username for a in ticket.assignees.order_by("username")
-        ) or "nobody"
-        notify_ticket_assigned(ticket)
-        log_activity(
-            request.company, "ticket_assigned",
-            f"Ticket {ticket.key} assigned",
-            description=f"Assigned to {names}",
-            actor=request.user,
-            target_content_type="ticket",
-            target_object_id=ticket.pk,
-            metadata={
-                "product_id": ticket.product_id,
-                "assigned_to": ",".join(map(str, sorted(new_assignees))),
-                "from": ",".join(map(str, sorted(old_assignees))),
-                "to": ",".join(map(str, sorted(new_assignees))),
-            },
-        )
+        assignees = User.objects.filter(pk__in=assignee_ids, memberships__company=request.company)
+        names = service.assign(ticket, request.company, request.user, assignees)
         moved = f" Status is now {ticket.get_status_display()}." if ticket.status != old_status else ""
         messages.success(
             request,
@@ -390,25 +287,7 @@ class TicketCommentView(CompanyMemberRequiredMixin, View):
         form = TicketCommentForm(request.POST)
 
         if form.is_valid():
-            body = form.cleaned_data["body"]
-            comment = TicketComment.objects.create(
-                ticket=ticket,
-                company=request.company,
-                author=request.user,
-                body=body,
-            )
-            mentioned = mentions.resolve(body, ticket, request.company)
-            comment.mentions.set(mentioned)
-            self._notify(request, ticket, body, mentioned)
-            log_activity(
-                request.company, "ticket_commented",
-                f"Comment on ticket {ticket.key}",
-                description=body[:200],
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": ticket.product_id},
-            )
+            service.add_comment(ticket, request.company, request.user, form.cleaned_data["body"])
             messages.success(request, "Comment added.")
 
         if request.headers.get("HX-Request") == "true":
@@ -419,39 +298,6 @@ class TicketCommentView(CompanyMemberRequiredMixin, View):
         url_name, kwargs = _ticket_redirect(ticket)
         return redirect(url_name, **kwargs)
 
-    @staticmethod
-    def _notify(request, ticket, body, mentioned):
-        """Mentioned people get a mention; the assignees and the creator get a
-        plain comment notice. Nobody gets both, and the author gets neither."""
-        who = request.user.get_full_name() or request.user.username
-        snippet = body.strip().replace("\n", " ")[:140]
-        url = f"/tickets/{ticket.pk}/"
-        service.notify_many(
-            mentioned,
-            company=request.company,
-            kind=Notification.Kind.MENTION,
-            title=f"{who} mentioned you on ticket {ticket.key}",
-            body=snippet,
-            url=url,
-            actor=request.user,
-        )
-        already = {u.pk for u in mentioned}
-        watchers = [u for u in ticket.assignees.all() if u.pk not in already]
-        if ticket.created_by and ticket.created_by.pk not in already:
-            watchers.append(ticket.created_by)
-        # Followers too, once each: someone can be an assignee and a follower.
-        seen = already | {u.pk for u in watchers}
-        watchers += [u for u in ticket.watchers.all() if u.pk not in seen]
-        service.notify_many(
-            watchers,
-            company=request.company,
-            kind=Notification.Kind.COMMENT,
-            title=f"{who} commented on ticket {ticket.key}",
-            body=snippet,
-            url=url,
-            actor=request.user,
-        )
-
 
 class TicketFollowView(CompanyMemberRequiredMixin, View):
     """Follow or unfollow a ticket without being assigned to it."""
@@ -459,30 +305,10 @@ class TicketFollowView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
         ticket = get_object_or_404(Ticket, pk=pk, company=request.company)
         require_ticket_access(request, ticket)
-        if ticket.watchers.filter(pk=request.user.pk).exists():
-            ticket.watchers.remove(request.user)
-            messages.success(request, f"You unfollowed {ticket.key}.")
-            log_activity(
-                request.company, "ticket_unfollowed",
-                f"{request.user.username} unfollowed {ticket.key}",
-                description=ticket.title[:200],
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": ticket.product_id},
-            )
-        else:
-            ticket.watchers.add(request.user)
-            messages.success(request, f"You are following {ticket.key}. You will be told about comments and status changes.")
-            log_activity(
-                request.company, "ticket_followed",
-                f"{request.user.username} is following {ticket.key}",
-                description=ticket.title[:200],
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": ticket.product_id},
-            )
+        follow = not ticket.watchers.filter(pk=request.user.pk).exists()
+        service.set_following(ticket, request.company, request.user, follow)
+        messages.success(request, f"You are following {ticket.key}. You will be told about comments and status changes."
+                         if follow else f"You unfollowed {ticket.key}.")
         if request.headers.get("HX-Request") == "true":
             return render(request, "tickets/partials/_ticket_follow.html", {
                 "ticket": ticket, "following": ticket.watchers.filter(pk=request.user.pk).exists(),
@@ -499,26 +325,7 @@ class TicketDeadlineView(CompanyMemberRequiredMixin, View):
         form = TicketDeadlineForm(request.POST)
 
         if form.is_valid():
-            old_deadline = ticket.deadline
-            ticket.deadline = form.cleaned_data["deadline"]
-            ticket.save(update_fields=["deadline", "updated_at"])
-            log_activity(
-                request.company, "ticket_deadline_changed",
-                f"Ticket {ticket.key} deadline changed",
-                description=(
-                    f"from {old_deadline:%Y-%m-%d} {t12(old_deadline)} to {ticket.deadline:%Y-%m-%d} {t12(ticket.deadline)}"
-                    if old_deadline and ticket.deadline
-                    else f"{ticket.deadline:%Y-%m-%d} {t12(ticket.deadline)}" if ticket.deadline else "Deadline cleared"
-                ),
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={
-                    "product_id": ticket.product_id,
-                    "from": old_deadline.isoformat() if old_deadline else None,
-                    "to": ticket.deadline.isoformat() if ticket.deadline else None,
-                },
-            )
+            service.change_deadline(ticket, request.company, request.user, form.cleaned_data["deadline"])
             messages.success(
                 request,
                 f"{ticket.key}: deadline set to {ticket.deadline:%b %d, %Y} {t12(ticket.deadline)}."
@@ -538,23 +345,11 @@ class TicketDeleteView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
         ticket = get_object_or_404(Ticket, pk=pk, company=request.company)
         require_ticket_access(request, ticket)
-        if request.company_role not in ("owner", "admin") and ticket.created_by != request.user:
+        if not service.can_delete(ticket, request.user, request.company_role):
             return HttpResponseForbidden("You can only delete tickets you created.")
-        ticket_id = ticket.pk
-        ticket_key = ticket.key
         product_id = ticket.product_id
-        title = ticket.title
-        ticket.delete()
-        log_activity(
-            request.company, "ticket_deleted",
-            f"Ticket {ticket_key} deleted",
-            description=title,
-            actor=request.user,
-            target_content_type="ticket",
-            target_object_id=ticket_id,
-            metadata={"product_id": product_id},
-        )
-        messages.success(request, f"Ticket {ticket_key} deleted.")
+        key = service.delete_ticket(ticket, request.company, request.user)
+        messages.success(request, f"Ticket {key} deleted.")
 
         if product_id:
             return redirect("products:product_board", pk=product_id)
@@ -566,31 +361,5 @@ class TicketBulkDeleteView(CompanyMemberRequiredMixin, View):
         ticket_ids = request.POST.getlist("ticket_ids[]")
         if not ticket_ids:
             return JsonResponse({"error": "No tickets selected."}, status=400)
-        deleted = 0
-        for tid in ticket_ids:
-            try:
-                ticket = Ticket.objects.get(pk=tid, company=request.company)
-            except (Ticket.DoesNotExist, ValueError):
-                continue
-            if ticket.product_id and not user_has_product_access(
-                request.user, request.company, ticket.product
-            ):
-                continue
-            if request.company_role not in ("owner", "admin") and ticket.created_by != request.user:
-                continue
-            ticket_id = ticket.pk
-            ticket_key = ticket.key
-            product_id = ticket.product_id
-            title = ticket.title
-            ticket.delete()
-            log_activity(
-                request.company, "ticket_deleted",
-                f"Ticket {ticket_key} deleted",
-                description=title,
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket_id,
-                metadata={"product_id": product_id},
-            )
-            deleted += 1
-        return JsonResponse({"deleted": deleted})
+        return JsonResponse({"deleted": service.delete_many(
+            ticket_ids, request.company, request.user, request.company_role)})

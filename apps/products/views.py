@@ -16,7 +16,7 @@ from apps.dashboards.service import log_activity
 from apps.products.access import accessible_products, require_product_access
 from apps.products.forms import ProductCreateForm, ProductEditForm, VersionCreateForm
 from apps.products.models import APIKey, Product, ProductAccess, ProductVersion
-from apps.products.webhook import notify_ticket_created
+from apps.tickets import service as ticket_service
 from apps.serop.models import SeropSharedServer
 from apps.core.timefmt import t12
 
@@ -641,22 +641,8 @@ class ProductTicketCreateView(CompanyMemberRequiredMixin, View):
         form = TicketCreateForm(request.POST, company=request.company, product=product, user=request.user)
         if form.is_valid():
             ticket = form.save(commit=False)
-            ticket.company = request.company
-            ticket.created_by = request.user
             ticket.product = product
-            ticket.source = "manual"
-            ticket.save()
-            ticket.set_assignees(form.cleaned_data["assignees"], actor=request.user)
-            notify_ticket_created(ticket)
-            log_activity(
-                request.company, "ticket_created",
-                f"Ticket {ticket.key} created",
-                description=ticket.title,
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": product.pk},
-            )
+            ticket_service.create_ticket(ticket, request.company, request.user, form.cleaned_data["assignees"])
             messages.success(request, f"Ticket {ticket.key} created.")
             return redirect("products:product_ticket_detail", pk=product.pk, ticket_pk=ticket.pk)
         from apps.tickets.forms import error_summary
@@ -666,35 +652,13 @@ class ProductTicketCreateView(CompanyMemberRequiredMixin, View):
 
 class ProductTicketBulkDeleteView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
-        from apps.tickets.models import Ticket
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         ticket_ids = request.POST.getlist("ticket_ids[]")
         if not ticket_ids:
             return JsonResponse({"error": "No tickets selected."}, status=400)
-        deleted = 0
-        for tid in ticket_ids:
-            try:
-                ticket = Ticket.objects.get(pk=tid, company=request.company, product=product)
-            except (Ticket.DoesNotExist, ValueError):
-                continue
-            if request.company_role not in ("owner", "admin") and ticket.created_by != request.user:
-                continue
-            ticket_id = ticket.pk
-            ticket_key = ticket.key
-            title = ticket.title
-            ticket.delete()
-            log_activity(
-                request.company, "ticket_deleted",
-                f"Ticket {ticket_key} deleted",
-                description=title,
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket_id,
-                metadata={"product_id": product.pk},
-            )
-            deleted += 1
-        return JsonResponse({"deleted": deleted})
+        return JsonResponse({"deleted": ticket_service.delete_many(
+            ticket_ids, request.company, request.user, request.company_role, product=product)})
 
 
 class ProductTicketDetailView(CompanyMemberRequiredMixin, View):
