@@ -90,6 +90,22 @@ def require_error_group_access(request, error_group):
         raise Http404
 
 
+def visible_ticket_people(user, company):
+    """People the viewer may filter tickets by: anyone who can open a product the viewer can open, plus anyone
+    assigned to a ticket the viewer can see. Never the whole team just because they share a company."""
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    products = accessible_products(user, company)
+    shares = Q(pk__in=accessible_tickets(user, company).values("assignees"))
+    if products.exists():
+        members = Membership.objects.filter(company=company)
+        admins = members.filter(role__in=[Membership.Role.OWNER, Membership.Role.ADMIN]).values("user_id")
+        granted = ProductAccess.objects.filter(
+            company=company, product__in=products, user_id__in=members.values("user_id")).values("user_id")
+        shares |= Q(pk__in=admins) | Q(pk__in=granted)
+    return User.objects.filter(shares).order_by("username").distinct()
+
+
 def product_users(product, company):
     """Return users who have access to this product (for assignee filtering).
 

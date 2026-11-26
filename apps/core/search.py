@@ -17,9 +17,8 @@ from django.views import View
 
 from apps.core.mixins import CompanyMemberRequiredMixin
 from apps.products.access import accessible_error_groups, accessible_products, accessible_tickets
+from apps.tickets.queries import BARE_KEY, TICKET_KEY
 
-_TICKET_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,5}?)[-\s]?0*(\d+)$")
-_BARE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,5}$")
 # Tickets are not offered in search: the board and "All tickets" are the way in. Pages
 # such as "All tickets" still show under "Go to".
 SEARCH_TICKETS = False
@@ -129,10 +128,10 @@ def search(request, query):
             ticket_filter |= Q(pk=int(number))
         # AUM-14, aum14 and "aum 14" find that product's ticket number 14. A bare key
         # such as AUM lists the product's newest tickets.
-        keyed = _TICKET_KEY.match(query)
+        keyed = TICKET_KEY.match(query)
         if keyed:
             ticket_filter |= Q(product__key__iexact=keyed.group(1), number=int(keyed.group(2)))
-        elif _BARE_KEY.match(query):
+        elif BARE_KEY.match(query):
             ticket_filter |= Q(product__key__iexact=query)
     ticket_qs = accessible_tickets(user, company).filter(ticket_filter)
     if filters.get("assignee") in ("me", "@me"):

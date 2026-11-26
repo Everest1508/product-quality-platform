@@ -559,7 +559,7 @@ class ProductTicketListView(CompanyMemberRequiredMixin, View):
     def get(self, request, pk):
         from apps.products.access import product_users
         from apps.tickets.models import Ticket
-        from apps.tickets.views import apply_ticket_filters, sort_tickets
+        from apps.tickets.queries import apply_ticket_filters, filter_status, sort_tickets
 
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
@@ -568,8 +568,7 @@ class ProductTicketListView(CompanyMemberRequiredMixin, View):
         qs = product.tickets.select_related("assigned_to", "created_by").prefetch_related("assignees")
         qs, ctx = apply_ticket_filters(request, qs)
         status = request.GET.get("status")
-        if status:
-            qs = qs.filter(status=status)
+        qs = filter_status(request, qs)
         qs = sort_tickets(request, qs, default=("-created_at",))
 
         page = paginate(request, qs)
@@ -594,7 +593,7 @@ class ProductTicketKanbanView(CompanyMemberRequiredMixin, View):
     def get(self, request, pk):
         from apps.products.access import product_users
         from apps.tickets.models import Ticket
-        from apps.tickets.views import apply_ticket_filters, sort_tickets
+        from apps.tickets.queries import apply_ticket_filters, filter_status, sort_tickets
 
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
