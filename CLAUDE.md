@@ -78,7 +78,7 @@ The same domain logic exists in two places and both must be kept in sync:
 
 ### Web API (`/api/web/v1/`)
 
-`apps/webapi/`: the JSON API for the React app (separate repo). Every view builds on `base.WebAPIView` (session cookie + CSRF, 401 signed out, JSON errors `{code, message, fields?}`). Call existing services and `accessible_*` / `require_*` helpers, never copy rules. No Django messages. `urls.py` ends in a JSON catch-all that must stay last. Check the schema with `manage.py spectacular --fail-on-warn`. What is built and what is planned: `crm_api.md`.
+`apps/webapi/`: the JSON API for the React app (separate repo). Every view builds on `base.WebAPIView` (session cookie + CSRF, 401 signed out, JSON errors `{code, message, fields?}`). Call existing services and `accessible_*` / `require_*` helpers, never copy rules. No Django messages. Company data views use `base.CompanyAPIView`. Ticket list rules shared with the HTML pages are in `apps/tickets/queries.py`. `urls.py` ends in a JSON catch-all that must stay last. Check the schema with `manage.py spectacular --fail-on-warn`. What is built and what is planned: `crm_api.md`.
 
 ### Cross-cutting side effects
 

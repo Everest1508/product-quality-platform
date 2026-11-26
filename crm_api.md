@@ -1,6 +1,6 @@
 # CRM API plan (for a separate React frontend)
 
-Status: **sign-in is built (1.90.0, `apps/webapi/`); the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
+Status: **sign-in (1.90.0) and read-only tickets (1.91.0) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
 mobile API that already exists; this one is about the team web app.
 
 ## Where we are
@@ -47,7 +47,7 @@ Not recommended: GraphQL (a lot of new machinery for no gain here), or rewriting
   `"fields": {"name": ["..."]}`. No stack traces.
 - **Lists:** `?page=` and `?per_page=` (10, 20, 50, 100, same as the UI), returns
   `{"results": [...], "count": n, "page": n, "pages": n}`. Counts follow the existing "open" rules in `CLAUDE.md`.
-- **Filters and sort:** query params named as the HTML filters are today. `?ordering=-created_at`.
+- **Filters and sort:** query params named as the HTML filters are today: `?sort=-created` (not `ordering`).
 - **Mutations:** `POST` create, `PATCH` update, `DELETE` remove, `POST .../<action>/` for state changes (as the web
   routes do). Each mutation still calls `log_activity`, the Discord notify helpers and `notifications.service.notify`
   exactly as the view does. The API must not skip side effects.
@@ -69,6 +69,22 @@ Not recommended: GraphQL (a lot of new machinery for no gain here), or rewriting
 - Signed-out limits count by `REMOTE_ADDR` (never `X-Forwarded-For`).
 - With no company chosen, the active one is the most recently joined.
 - Nothing under `/api/web/` redirects or answers HTML, including unknown paths and a missing final slash (404).
+
+## As built (tickets, read only)
+
+- List filters: `q`, `status`, `priority`, `type`, `product` (id), `assigned` (`me`, `unassigned`, user id), `overdue`
+  (any non-empty value is on), `sort` (`created|updated|priority|status|title`, `-` reverses; default `-created`),
+  `page`, `per_page` (10, 20, 50, 100; default 20). The rules are `apps/tickets/queries.py`, shared with the HTML pages.
+- Wrong values never fail: unknown status/priority/type/product/assignee match nothing; unknown sort or page size use the
+  default; a non-numeric page is page 1, one out of range is the last.
+- `q` matches part of the title, or a key: `AUM-014`/`aum14`/`aum 14` (that ticket only), `AUM` (the product's tickets),
+  `#12` (a ticket with no product). `AUM-` and `014` are title text only.
+- Priority sorts by rank, status by workflow order, `-id` breaks ties.
+- `GET /tickets/<id>/` marks the ticket read (as the HTML page does). The list and comments do not.
+- `linked_error_group` and `milestone` are `null` when their product is not one the person can open.
+- `tickets/filters/` assignees: people who can open a product the viewer can open, plus assignees of visible tickets.
+- Descriptions and comments are plain text. Mentions are `@username` in the body, listed in `mentions`.
+- Comments are paged, 100 a page. A signed-in person with no company gets `403 no_company`.
 
 ## Production settings the React app needs
 
@@ -125,10 +141,12 @@ Throttle counts are per process; use a shared cache with more than one worker.
 ### Tickets (`apps/tickets`; the product-scoped lists are the same endpoint with `?product=`)
 | Endpoint | From |
 |---|---|
-| `GET /tickets/` (filters: `product`, `status`, `priority`, `assignee`, `q`, `view=list\|kanban`), `POST /tickets/` | `tickets/`, `kanban/`, `list/`, `create/` |
-| `GET/PATCH/DELETE /tickets/<id>/` | `<id>/`, `edit/`, `delete/` |
+| *exists* `GET /tickets/` (filters above), `GET /tickets/filters/` | `tickets/`, `list/` |
+| *exists* `GET /tickets/<id>/`, `GET /tickets/<id>/comments/` | `<id>/` |
+| `POST /tickets/`, a board view (`kanban/`) | `create/`, `kanban/` |
+| `PATCH/DELETE /tickets/<id>/` | `<id>/`, `edit/`, `delete/` |
 | `POST /tickets/<id>/status/`, `/priority/`, `/assign/`, `/deadline/`, `/follow/` | same names |
-| `GET/POST /tickets/<id>/comments/` | `comment/` |
+| `POST /tickets/<id>/comments/` | `comment/` |
 | `POST /tickets/bulk-delete/` | `bulk-delete/` |
 
 Rule: every ticket query goes through `accessible_tickets`; every object through `require_ticket_access`. Status changes
@@ -169,7 +187,7 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 | `GET /app-users/cards/<id>/` (card, owner, owner's other card count), `GET /app-users/cards/export/` (CSV of the same filters) | `app-users/cards/<id>/`, `cards/export.csv` |
 
 The three card endpoints (list, detail and CSV export) each write an `AppCardAccessLog` row (who, whose cards, when, filters). The scan-quality endpoints do not: they return counts only, no card text. The React app must call them like any other: **never cache them client-side across visits**, or the access log undercounts. Cards waiting for erasure (`deletion_requested_at` set) never appear: read through `AppCard.objects.live()`. The card payload carries `scan_count` and `exhibition_name`; the "Merged" badge is `scan_count > 1`.
-| `GET /meta/` version, changelog, enums (statuses, priorities, roles) so React does not hardcode them | `api/v1/version\|changelog/` |
+| *exists* `GET /meta/` ticket statuses, priorities, types and roles. Version and changelog still to add | `api/v1/version\|changelog/` |
 
 Left as they are: `/api/v1/*` (SDK ingestion), `/api/serop/*`, `/oauth/*`, `/api/app-auth/*`, the lead webhook, and the
 public CardSnap pages.

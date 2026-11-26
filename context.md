@@ -1254,3 +1254,8 @@ decided what and strike the item** rather than deleting it.
 - The sign-in rule moved to `apps/accounts/signin.py`, used by the HTML page and the API; active-company choice is `access.pick_membership`, used by the middleware too.
 - Under `/api/web/` a removed team member is signed out without a redirect or a queued toast. API actions queue **no** Django messages (an exception to the "every mutating view calls messages" rule, as for Serop).
 - Signed-out throttles use REMOTE_ADDR on purpose (as `accounts/throttle.py`). **Open before production:** real client IP behind the proxy, secure cookie settings, one-origin vs two-host (see crm_api.md).
+
+## 2026-11-26 (web API phase 2: tickets, read only, 1.91.0 "Anhinga")
+- Ticket filters, key search, ranked sorting and detail history moved to `apps/tickets/queries.py`, used by the HTML lists and boards (global and per product) and by `apps/webapi/tickets.py`. Global search imports the key patterns from there and behaves as before.
+- Behaviour changes on the HTML pages: priority/status sort by choice order (the product board's default is now critical first), `-id` breaks ties, `q` also matches keys, and `?product=abc` / `?assigned=abc` (or huge numbers) give an empty list instead of a 500.
+- API only: `CompanyAPIView` answers `403 no_company`; detail marks read; linked error and milestone are hidden when their product is not accessible (the HTML detail page does **not** check this: open question); filter assignees come from `access.visible_ticket_people` (the HTML filter still lists the whole company: deliberately not changed).
