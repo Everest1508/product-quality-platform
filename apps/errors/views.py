@@ -5,8 +5,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
-from apps.dashboards.service import log_activity
-from apps.errors import trends
+from apps.errors import queries, service, trends
 from apps.errors.forms import ErrorCreateForm
 from apps.ingestion.models import ErrorGroup, ErrorOccurrence
 from apps.products.access import (
@@ -14,7 +13,6 @@ from apps.products.access import (
     accessible_products,
     require_error_group_access,
 )
-from apps.tickets.models import Ticket
 
 
 def _error_redirect(error_group):
@@ -23,37 +21,15 @@ def _error_redirect(error_group):
     return "errors:error_detail", {"pk": error_group.pk}
 
 
-ERROR_SORT_MAP = {
-    "last_seen": "last_seen",
-    "-last_seen": "-last_seen",
-    "severity": "severity",
-    "-severity": "-severity",
-    "count": "occurrence_count",
-    "-count": "-occurrence_count",
-    "title": "title",
-    "-title": "-title",
-}
-
-
 class ErrorListView(CompanyMemberRequiredMixin, View):
     def get(self, request):
         qs = accessible_error_groups(request.user, request.company).select_related("product")
 
+        qs = queries.apply_error_filters(request, queries.filter_product(request, qs))
         product_id = request.GET.get("product")
-        if product_id:
-            qs = qs.filter(product_id=product_id)
-
         status = request.GET.get("status")
-        if status:
-            qs = qs.filter(status=status)
-
         severity = request.GET.get("severity")
-        if severity:
-            qs = qs.filter(severity=severity)
-
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(title__icontains=search)
 
         # Counted before the tab narrows the list, so the badge always shows how many exist.
         regressed_count = qs.filter(regression_count__gt=0).count()
@@ -62,14 +38,13 @@ class ErrorListView(CompanyMemberRequiredMixin, View):
             qs = qs.filter(regression_count__gt=0)
 
         sort = request.GET.get("sort", "-last_seen")
-        order = ERROR_SORT_MAP.get(sort, "-last_seen")
-        qs = qs.order_by(order)
+        qs = queries.sort_errors(request, qs)
 
         page = paginate(request, qs)
         page.object_list = trends.attach_trends(page.object_list)
         from apps.notifications import reads
         page.object_list = reads.flag(page.object_list, request.user, "error")
-        open_count = qs.exclude(status__in=("resolved", "ignored")).count()
+        open_count = qs.exclude(status__in=queries.OPEN_EXCLUDED).count()
 
         products = accessible_products(request.user, request.company)
 
@@ -146,18 +121,7 @@ class ErrorStatusView(CompanyMemberRequiredMixin, View):
         new_status = request.POST.get("status")
         valid_choices = [c[0] for c in ErrorGroup.STATUS_CHOICES]
         if new_status in valid_choices:
-            old_status = error_group.status
-            error_group.status = new_status
-            error_group.save(update_fields=["status"])
-            log_activity(
-                request.company, "error_status_changed",
-                f"Error #{error_group.pk} status changed",
-                description=f"{old_status} → {new_status}",
-                actor=request.user,
-                target_content_type="error",
-                target_object_id=error_group.pk,
-                metadata={"product_id": error_group.product_id, "from": old_status, "to": new_status},
-            )
+            service.change_status(error_group, request.company, request.user, new_status)
             messages.success(request, f"Status changed to '{new_status}'.")
 
         if request.headers.get("HX-Request") == "true":
@@ -177,17 +141,7 @@ class ErrorIgnoreView(CompanyMemberRequiredMixin, View):
             company=request.company,
         )
         require_error_group_access(request, error_group)
-        error_group.status = "ignored"
-        error_group.save(update_fields=["status"])
-        log_activity(
-            request.company, "error_ignored",
-            f"Error #{error_group.pk} ignored",
-            description=error_group.title,
-            actor=request.user,
-            target_content_type="error",
-            target_object_id=error_group.pk,
-            metadata={"product_id": error_group.product_id},
-        )
+        service.ignore(error_group, request.company, request.user)
         messages.success(request, "Error group ignored.")
 
         if request.headers.get("HX-Request") == "true":
@@ -207,17 +161,7 @@ class ErrorResolveView(CompanyMemberRequiredMixin, View):
             company=request.company,
         )
         require_error_group_access(request, error_group)
-        error_group.status = "resolved"
-        error_group.save(update_fields=["status"])
-        log_activity(
-            request.company, "error_resolved",
-            f"Error #{error_group.pk} resolved",
-            description=error_group.title,
-            actor=request.user,
-            target_content_type="error",
-            target_object_id=error_group.pk,
-            metadata={"product_id": error_group.product_id},
-        )
+        service.resolve(error_group, request.company, request.user)
         messages.success(request, "Error group resolved.")
 
         if request.headers.get("HX-Request") == "true":
@@ -256,32 +200,7 @@ class ErrorConvertToTicketView(CompanyMemberRequiredMixin, View):
             company=request.company,
         )
         require_error_group_access(request, error_group)
-        ticket = Ticket.objects.create(
-            company=request.company,
-            title=f"Error: {error_group.title}",
-            description=(
-                f"Auto-created from error #{error_group.pk}.\n\n"
-                f"Fingerprint: {error_group.fingerprint}\n"
-                f"Severity: {error_group.severity}\n"
-                f"Occurrences: {error_group.occurrence_count}\n"
-                f"Affected users: {error_group.affected_user_count}"
-            ),
-            ticket_type="bug",
-            priority="high" if error_group.severity in ("critical", "high") else "medium",
-            source="manual",
-            created_by=request.user,
-            product=error_group.product,
-            linked_error_group=error_group,
-        )
-        log_activity(
-            request.company, "ticket_created",
-            f"Ticket {ticket.key} created from error #{error_group.pk}",
-            description=ticket.title,
-            actor=request.user,
-            target_content_type="ticket",
-            target_object_id=ticket.pk,
-            metadata={"product_id": error_group.product_id, "error_group_id": error_group.pk},
-        )
+        ticket = service.convert_to_ticket(error_group, request.company, request.user)
         messages.success(request, f"Ticket {ticket.key} created from error #{error_group.pk}.")
         url_name, kwargs = _error_redirect(error_group)
         return redirect(url_name, **kwargs)
@@ -298,17 +217,7 @@ class ErrorDeleteView(CompanyAdminRequiredMixin, View):
         require_error_group_access(request, error_group)
         error_id = error_group.pk
         product_id = error_group.product_id
-        title = error_group.title
-        error_group.delete()
-        log_activity(
-            request.company, "error_deleted",
-            f"Error #{error_id} deleted",
-            description=title,
-            actor=request.user,
-            target_content_type="error",
-            target_object_id=error_id,
-            metadata={"product_id": product_id},
-        )
+        service.delete(error_group, request.company, request.user)
         messages.success(request, f"Error #{error_id} deleted.")
 
         if product_id:

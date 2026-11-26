@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from django.contrib import messages
 from apps.core.pagination import paginate
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -13,6 +13,8 @@ from django.views import View
 from apps.core.context_processors import _attach_product_counts
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
 from apps.dashboards.service import log_activity
+from apps.errors import queries as error_queries
+from apps.products import queries
 from apps.products.access import accessible_products, require_product_access
 from apps.products.forms import ProductCreateForm, ProductEditForm, VersionCreateForm
 from apps.products.models import APIKey, Product, ProductAccess, ProductVersion
@@ -21,59 +23,25 @@ from apps.serop.models import SeropSharedServer
 from apps.core.timefmt import t12
 
 
-PRODUCT_SORT_MAP = {
-    "name": "name",
-    "-name": "-name",
-    "created": "created_at",
-    "-created": "-created_at",
-    "versions": "version_count",
-    "-versions": "-version_count",
-}
-
-
 class ProductListView(CompanyMemberRequiredMixin, View):
     def get(self, request):
         qs = accessible_products(request.user, request.company)
 
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(name__icontains=search)
-
         sort = request.GET.get("sort", "name")
-        if sort in ("versions", "-versions"):
-            qs = qs.annotate(version_count=Count("versions"))
-        order = PRODUCT_SORT_MAP.get(sort, "name")
-        qs = qs.order_by(order)
+        qs = queries.filter_and_sort(request, qs)
 
         page = paginate(request, qs)
 
         from apps.dashboards.service import _build_product_cards
-        from apps.ingestion.models import ErrorOccurrence
 
         # Cards for everything the person can open, so the tiles above the list
         # are the whole workspace and not just the page being shown.
         all_ids = list(accessible_products(request.user, request.company).values_list("pk", flat=True))
         cards_by_id = {c["product"].pk: c for c in _build_product_cards(request.company, all_ids)}
-        summary = {
-            "products": len(all_ids),
-            "open_errors": sum(c["open_errors"] for c in cards_by_id.values()),
-            "open_tickets": sum(c["open_tickets"] for c in cards_by_id.values()),
-            "attention": sum(1 for c in cards_by_id.values() if c["health"] != "healthy"),
-        }
+        summary = queries.summary(list(cards_by_id.values()))
 
-        today = timezone.localdate()
-        since = today - timedelta(days=6)
-        daily = {}
-        page_ids = [p.pk for p in page.object_list]
-        for pid, day, n in (
-            ErrorOccurrence.objects.filter(
-                company=request.company, error_group__product_id__in=page_ids, created_at__date__gte=since
-            )
-            .values_list("error_group__product_id", "created_at__date")
-            .annotate(n=Count("pk"))
-            .order_by()
-        ):
-            daily[(pid, day)] = n
+        daily = queries.daily_errors(request.company, [p.pk for p in page.object_list])
 
         for p in page.object_list:
             p.card_data = cards_by_id.get(p.pk, {
@@ -82,7 +50,7 @@ class ProductListView(CompanyMemberRequiredMixin, View):
             })
             p.version_cnt = getattr(p, "version_count", p.versions.count())
             p.api_key_cnt = p.api_keys.count()
-            series = [daily.get((p.pk, since + timedelta(days=i)), 0) for i in range(7)]
+            series = daily[p.pk]
             peak = max(series) or 1
             p.spark = [max(8, round(n * 100 / peak)) if n else 4 for n in series]
             p.week_errors = sum(series)
@@ -482,26 +450,18 @@ class ProductErrorListView(CompanyMemberRequiredMixin, View):
         _attach_product_counts(product)
         qs = product.error_groups.all()
 
+        qs = error_queries.sort_errors(request, error_queries.apply_error_filters(request, qs))
         status = request.GET.get("status")
-        if status:
-            qs = qs.filter(status=status)
         severity = request.GET.get("severity")
-        if severity:
-            qs = qs.filter(severity=severity)
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(title__icontains=search)
-
         sort = request.GET.get("sort", "-last_seen")
-        sort_map = {"last_seen": "last_seen", "-last_seen": "-last_seen", "severity": "severity", "-severity": "-severity", "count": "occurrence_count", "-count": "-occurrence_count", "title": "title", "-title": "-title"}
-        qs = qs.order_by(sort_map.get(sort, "-last_seen"))
 
         page = paginate(request, qs)
         from apps.errors import trends
         page.object_list = trends.attach_trends(page.object_list)
         from apps.notifications import reads
         page.object_list = reads.flag(page.object_list, request.user, "error")
-        open_count = qs.exclude(status__in=("resolved", "ignored")).count()
+        open_count = qs.exclude(status__in=error_queries.OPEN_EXCLUDED).count()
 
         if request.headers.get("HX-Request") == "true":
             return render(request, "products/partials/_product_error_list_body.html", {"page": page, "open_count": open_count})
