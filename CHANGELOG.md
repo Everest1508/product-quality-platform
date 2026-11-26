@@ -10,6 +10,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.94.0] "Darter" — 2026-11-26 · team, profile, to-dos and reports for the new web app, and safety fixes
+
+> In short: The new web app can now handle team, profile, to-dos and reports, and the owner's account is protected from being changed by admins.
+
+### New
+
+- **The new web app has four more areas to build on.** It can show and manage the team, your profile and your to-dos, and run and download reports. Each person only sees and changes what they are allowed to.
+
+### Better
+
+- **Sorting the team by role now goes by rank.** Owners come first, then admins, developers, support and viewers.
+
+### Fixed
+
+- **The lead reports work with today's lead stages.** The monthly funnel could not open once a lead existed, won leads were listed as waiting, and no lead counted as won.
+- **A very large time on a to-do no longer breaks the to-do list.** Times over 24 hours or unreadable ones are left out.
+- **Reports no longer crash on very old or far-off dates.** Such a date is ignored.
+
+### Security
+
+- **Admins can no longer change the owner's account.** They could lower the owner's role or change the owner's email by sending the edit directly.
+- **Nobody can change their email to another person's.** Doing so could stop that person from signing in by email.
+- **Excel report downloads keep typed text as text.** A title starting with an equals sign could run as a formula.
+
 ## [1.93.0] "Cisticola" — 2026-11-26 · home, projects, errors, search and alerts for the new web app
 
 > In short: The new web app can now show the home page, projects, errors, search and notifications, and error lists sort severity from worst to mildest.

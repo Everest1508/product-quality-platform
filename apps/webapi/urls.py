@@ -2,7 +2,7 @@ from django.urls import path, re_path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.renderers import JSONRenderer
 
-from apps.webapi import error_groups, home, inbox, products, session, tickets
+from apps.webapi import error_groups, home, inbox, products, profile, reports, session, team, tickets, todos
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
 
@@ -52,6 +52,18 @@ urlpatterns = [
     path("v1/notifications/", inbox.NotificationListView.as_view()),
     path("v1/notifications/<int:pk>/read/", inbox.NotificationReadView.as_view()),
     path("v1/notifications/read-all/", inbox.NotificationReadAllView.as_view()),
+    path("v1/team/", team.TeamListView.as_view()),
+    path("v1/team/<int:pk>/", team.TeamMemberView.as_view()),
+    path("v1/profile/", profile.ProfileView.as_view()),
+    path("v1/profile/notifications/", profile.NotificationSwitchView.as_view()),
+    path("v1/profile/apps/", profile.ConnectedAppListView.as_view()),
+    path("v1/profile/apps/<int:pk>/", profile.ConnectedAppView.as_view()),
+    path("v1/todos/", todos.TodoListView.as_view()),
+    path("v1/todos/<int:pk>/", todos.TodoView.as_view()),
+    path("v1/todos/<int:pk>/done/", todos.TodoDoneView.as_view()),
+    path("v1/todos/clear-done/", todos.TodoClearDoneView.as_view()),
+    path("v1/reports/", reports.ReportListView.as_view()),
+    path("v1/reports/<slug:key>/", reports.ReportView.as_view()),
     path("v1/schema/", SchemaView.as_view()),
     re_path(r"^.*$", not_found),  # must stay last
 ]

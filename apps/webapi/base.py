@@ -79,5 +79,20 @@ class HasCompany(BasePermission):
         return True
 
 
+def require_admin(request):
+    if request.company_role not in ("owner", "admin"):
+        raise ApiError("forbidden", "Only owners and admins can do this.", 403)
+
+
+class IsCompanyAdmin(BasePermission):
+    def has_permission(self, request, view):
+        require_admin(request)
+        return True
+
+
 class CompanyAPIView(WebAPIView):
     permission_classes = [IsAuthenticated, HasCompany]
+
+
+class CompanyAdminAPIView(WebAPIView):
+    permission_classes = [IsAuthenticated, HasCompany, IsCompanyAdmin]
