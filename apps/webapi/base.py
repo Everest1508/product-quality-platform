@@ -1,0 +1,70 @@
+"""The base every web API view builds on: session cookie, CSRF, JSON only, its own throttles and error shape."""
+from drf_spectacular.extensions import OpenApiAuthenticationExtension
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.parsers import JSONParser
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.renderers import JSONRenderer
+from rest_framework.throttling import SimpleRateThrottle
+from rest_framework.views import APIView
+
+from apps.accounts import throttle
+from apps.webapi.errors import exception_handler
+
+
+class SessionAuth(SessionAuthentication):
+    """The ordinary session cookie. Naming a header makes DRF answer 401 (not 403) when signed out.
+    CSRF is enforced by the parent class for every signed-in write."""
+
+    def authenticate_header(self, request):
+        return "Session"
+
+
+class SessionAuthScheme(OpenApiAuthenticationExtension):
+    target_class = SessionAuth
+    name = "sessionCookie"
+
+    def get_security_definition(self, auto_schema):
+        return {"type": "apiKey", "in": "cookie", "name": "sessionid"}
+
+
+class _WebThrottle(SimpleRateThrottle):
+    def key_for(self, request):
+        user = request.user
+        # Signed out: REMOTE_ADDR only, like the login throttle. DRF's default trusts X-Forwarded-For, which a
+        # caller can change on every request to get a fresh allowance.
+        return str(user.pk) if user and user.is_authenticated else throttle.client_ip(request)
+
+    def get_cache_key(self, request, view):
+        return f"throttle_{self.scope}_{self.key_for(request)}" if self.applies(request) else None
+
+
+class AnonThrottle(_WebThrottle):
+    scope, rate = "web_anon", "20/min"
+
+    def applies(self, request):
+        return not (request.user and request.user.is_authenticated)
+
+
+class UserThrottle(_WebThrottle):
+    scope, rate = "web_user", "600/min"
+
+    def applies(self, request):
+        return bool(request.user and request.user.is_authenticated)
+
+
+class WriteThrottle(_WebThrottle):
+    scope, rate = "web_write", "120/min"
+
+    def applies(self, request):
+        return request.method not in ("GET", "HEAD", "OPTIONS")
+
+
+class WebAPIView(APIView):
+    authentication_classes = [SessionAuth]
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AnonThrottle, UserThrottle, WriteThrottle]
+    renderer_classes = [JSONRenderer]
+    parser_classes = [JSONParser]
+
+    def get_exception_handler(self):
+        return exception_handler

@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.reports",
     "apps.appauth",
+    "drf_spectacular",  # OpenAPI schema for the web API
 ]
 
 MIDDLEWARE = [
@@ -82,6 +83,7 @@ MIDDLEWARE = [
     # Compress responses (pages were ~340 KB uncompressed). Right after Security so it wraps the rest.
     "django.middleware.gzip.GZipMiddleware",
     "apps.core.middleware.ServerTimingMiddleware",
+    "apps.webapi.errors.JsonServerErrorMiddleware",  # a crash under /api/web/ answers JSON
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -164,7 +166,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # tags in this repo, so `git describe` yields only a commit hash, which is not
 # something to show a user. Bump this when cutting a release, and start a new
 # "## [Unreleased]" block in CHANGELOG.md above the one you just closed.
-APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "1.89.1")
+APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "1.90.0")
 # CardSnap cloud backup: days erased cards wait before purge_cardsnap_cards removes them; the consent text version
 # the app must have shown; days the staff-access log is kept.
 CARDSNAP_RETENTION_DAYS = int(os.environ.get("CARDSNAP_RETENTION_DAYS", "30"))
@@ -211,6 +213,17 @@ REST_FRAMEWORK = {
         "apikey": "600/minute",
     },
     "UNAUTHENTICATED_USER": None,
+    # Only used to build the schema; it changes nothing about how any API behaves.
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# The OpenAPI schema covers only the web API (the React app's contract).
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Web API",
+    "DESCRIPTION": "Session cookie + CSRF. Errors are {code, message, fields?}.",
+    "VERSION": "1",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "PREPROCESSING_HOOKS": ["apps.webapi.schema.only_web_api"],
 }
 
 # TLS ends at the reverse proxy in front of the container. Set this to 1 there so
@@ -221,6 +234,8 @@ if os.environ.get("DJANGO_BEHIND_HTTPS_PROXY", "").lower() in ("1", "true", "yes
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # CSRF
+# Same page as Django's default, except under /api/web/ where the failure is JSON.
+CSRF_FAILURE_VIEW = "apps.webapi.errors.csrf_failure"
 CSRF_TRUSTED_ORIGINS = os.environ.get(
     "CSRF_TRUSTED_ORIGINS",
     "https://crm.beforth.in,http://localhost:8011,http://127.0.0.1:8011",

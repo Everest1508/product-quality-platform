@@ -12,9 +12,13 @@ from django.views.generic import RedirectView
 from apps.core.assets import css as app_css, js as app_js
 from apps.core.brand import brand_file, favicon_ico
 from apps.core.search import SearchView
+from apps.webapi.errors import not_found as web_not_found
 from apps.core.pwa import manifest, offline, service_worker
 
 urlpatterns = [
+    # The React app's API. It ends in its own JSON catch-all, so nothing under /api/web/ ever answers HTML.
+    path("api/web", web_not_found),
+    path("api/web/", include("apps.webapi.urls")),
     path("favicon.ico", favicon_ico),
     path("manifest.webmanifest", manifest),
     path("search/", SearchView.as_view(), name="search"),

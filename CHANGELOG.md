@@ -10,6 +10,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.90.0] "Zeledonia" — 2026-11-26 · the first piece of the new web app's connection
+
+> In short: The groundwork for a new, faster version of the team app is in place, starting with signing in, signing out and switching company.
+
+### New
+
+- **Sign-in for the new web app.** It uses the same email or username, the same rules and the same lock after repeated wrong passwords as today. Nothing changes on the current pages.
+
 ## [1.89.1] "Yellowlegs" — 2026-11-25 · deleted CardSnap data now erases itself
 
 > In short: When someone deletes their cloud backup or account, their cards are now erased automatically after 30 days, with nothing for the team to schedule.
