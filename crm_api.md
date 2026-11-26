@@ -1,6 +1,6 @@
 # CRM API plan (for a separate React frontend)
 
-Status: **sign-in (1.90.0) and tickets (1.91.0 read, 1.92.0 changes) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
+Status: **sign-in (1.90.0), tickets (1.91.0 read, 1.92.0 changes) and home, products, errors, search and notifications (1.93.0) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
 mobile API that already exists; this one is about the team web app.
 
 ## Where we are
@@ -101,6 +101,35 @@ Not recommended: GraphQL (a lot of new machinery for no gain here), or rewriting
 - `GET /tickets/people/?product=<id>` who can be assigned or mentioned.
 - **Any role that can open a ticket, viewers included, can change it** (today's rule). Deadlines: years 1970 to 9000.
 
+## As built (home, products, errors, search, notifications)
+
+All of these need a company (`403 no_company`). Anything in a product you cannot open, or another company's, is `404`.
+`meta/` also returns `error_statuses`, `error_severities` and `notification_kinds`.
+
+- **`GET home/`** is what the HTML Home shows. `admin` is `null` unless you are an owner or admin. **No pay is sent.**
+  Not here yet: to-dos (batch 5), DSR entry (7), punching in and approving (7 and 8). Like the page, opening it can add
+  a once-a-day reminder to the bell.
+- **`GET products/`** (`q`, `sort` = `name|created|versions` with `-`, `page`, `per_page`) rows with health, counts and a
+  7-day error series; `summary` covers every product you can open. **`GET products/<id>/`** adds versions, milestones,
+  stage, dates, lead. Never sent: API keys, Discord webhook, hosting, who has access. **Read only.**
+- **`GET errors/`** (`q`, `status`, `severity`, `product`, `regressed=1`, `sort` = `last_seen|severity|count|title` with
+  `-`, default `-last_seen`; plain `severity` is worst first). A product's errors are `?product=`. Rules are
+  `apps/errors/queries.py`, shared with the HTML pages. Wrong values match nothing.
+- **`GET errors/<id>/`** marks it read (do not prefetch). `daily` is 30 days here, 14 in lists.
+  **`GET errors/<id>/occurrences/`** 50 a page, newest first; stack traces are plain text. Raw payloads are never sent.
+- **Error changes** (`apps/errors/service.py`, shared with the HTML pages): `POST .../status/ {status}`
+  (`400 invalid_status`), `.../resolve/`, `.../ignore/` answer the list item; repeating one does nothing. Resolve and
+  ignore write their own history events, so use them for those buttons. `.../convert-to-ticket/` -> `201` ticket, a
+  **new one every call**. `DELETE errors/<id>/` 204, owners and admins only. Any role that can open an error, viewers
+  included, can change its status or convert it (today's rule).
+- **`GET search/?q=`** is the top bar's search. Each group has `kind`; each item has `id` (`null` for pages). `url` is
+  the current website's path, so React should route by `kind` + `id` (pages: map the `url`). Tickets are not offered
+  (as on the website); use `tickets/?q=`.
+- **Notifications:** `GET notifications/` (`filter=unread`, `kind`, `page`, `per_page`) with `unread`;
+  `POST notifications/<id>/read/` and `read-all/` -> `{unread}`. `url` is a current-website path.
+- **Not built:** creating or editing products (and versions, access, API keys, milestones), creating an error by hand,
+  browser push sign-up, and the sidebar's unread ticket and error counts.
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
@@ -134,17 +163,17 @@ Throttle counts are per process; use a shared cache with more than one worker.
 ### Home and reports (`apps/dashboards`, `apps/reports`)
 | Endpoint | From |
 |---|---|
-| `GET /home/` personal dashboard (`get_personal_dashboard_data`) | `dashboards/` |
+| *exists* `GET /home/` personal dashboard (`get_personal_dashboard_data`) | `dashboards/` |
 | `GET /dashboards/product/<id>/`, `GET /dashboards/summary/` | `dashboards/product/...`, `reports/` |
 | `GET /audit/` (owners and admins) | `dashboards/audit/` |
 | `GET/POST /todos/`, `POST /todos/<id>/toggle/`, `DELETE /todos/<id>/`, `POST /todos/clear-done/` | `dashboards/todos/...` |
 | `GET /reports/`, `GET /reports/<key>/` (+ `?format=csv\|xlsx` download) | `reports/...` |
-| `GET /search/?q=` (already scoped by access) | `search/` |
+| *exists* `GET /search/?q=` (already scoped by access) | `search/` |
 
 ### Products (`apps/products`)
 | Endpoint | From |
 |---|---|
-| `GET/POST /products/`, `GET/PATCH/DELETE /products/<id>/`, `GET /products/key-suggestion/?name=` | `products/...` |
+| *exists* `GET /products/`, `GET /products/<id>/` (writes still to build: `POST /products/`, `PATCH/DELETE /products/<id>/`, `GET /products/key-suggestion/?name=`) | `products/...` |
 | `POST /products/<id>/lifecycle/`, `.../stage/`, `.../project/` | same names |
 | `GET/POST /products/<id>/versions/`, `DELETE .../versions/<v>/` | `versions/...` |
 | `GET/POST/DELETE /products/<id>/access/` (who can see this product) | `access/...` |
@@ -169,7 +198,7 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 ### Errors, automation, feedback, leads
 | Endpoint | From |
 |---|---|
-| `GET/POST /errors/`, `GET/DELETE /errors/<id>/`, `POST /errors/<id>/status\|ignore\|resolve\|convert-to-ticket/` | `errors/...`, `products/<id>/errors/...` |
+| *exists* `GET /errors/`, `GET/DELETE /errors/<id>/`, `GET .../occurrences/`, `POST /errors/<id>/status\|ignore\|resolve\|convert-to-ticket/` (still to build: `POST /errors/`) | `errors/...`, `products/<id>/errors/...` |
 | `GET/POST /automation/rules/`, `PATCH/DELETE /automation/rules/<id>/`, `POST .../toggle/` | `automation/...` |
 | `GET/POST /feedback/`, `GET/DELETE /feedback/<id>/`, `POST /feedback/<id>/toggle/`, `GET /feedback/cs-hub/` | `feedback/...` |
 | Public: `POST /feedback/respond/<id>/` (stays unauthenticated, rate limited) | `feedback/respond/<id>/` |
@@ -191,7 +220,7 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 | Endpoint | From |
 |---|---|
 | `GET/POST /costing/`, `GET/PATCH/DELETE /costing/<id>/`, `POST .../duplicate/`, `POST /costing/calc/`, `GET .../quote/` | `costing/...` |
-| `GET /notifications/`, `POST /notifications/<id>/read/`, `POST /notifications/read-all/`, `POST /notifications/push/subscribe\|unsubscribe/` | `notifications/...` |
+| *exists* `GET /notifications/`, `POST /notifications/<id>/read/`, `POST /notifications/read-all/` (still to build: `POST /notifications/push/subscribe\|unsubscribe/`) | `notifications/...` |
 | `POST /presence/beat/` (polling fallback) | `presence/beat/` |
 | `GET/PUT /settings/email/` (owners and admins; the key is write-only) | `settings/email/` |
 | `GET/POST /servers/`, `DELETE /servers/<id>/` | `servers/...` |

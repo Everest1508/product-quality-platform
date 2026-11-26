@@ -1266,3 +1266,11 @@ decided what and strike the item** rather than deleting it.
 - API: repeated status/priority/assign/deadline requests are no-ops (the HTML routes still repeat side effects: unchanged). No Django messages. No board endpoint (the React board uses the list per status).
 - History `event_type` is a free string in the schema: `ticket_updated`, `ticket_priority_changed` and others are not in `ActivityLog.EventType` (1.91.0's schema wrongly listed a fixed set).
 - **Open / unchanged:** any role with product access, viewers included, can create, edit and change status; HTML `assign/` still accepts a company member without product access; HTML edit still changes status without `transition_to` side effects (no DSR log, Discord or follower notice); HTML detail shows linked error/milestone without a product check.
+
+## 2026-11-26 (web API batch 4: home, products, errors, search, notifications, 1.93.0 "Cisticola")
+- Shared with the HTML pages: `apps/errors/queries.py` (filters, sort), `apps/errors/service.py` (status, resolve, ignore, convert, delete) and `apps/products/queries.py` (product list). Home calls `get_personal_dashboard_data`; search calls `core.search.search`, whose items now carry `id` and groups `kind`.
+- Behaviour changes on the HTML pages: severity sorts by rank (plain `severity` = critical first, both error lists), `-id` breaks ties, `?product=abc` gives an empty list, and a converted ticket's title is cut to 500 characters.
+- API only: repeating status/resolve/ignore writes no second history row (HTML unchanged). Home sends no pay. Products are read only and never send keys, webhooks, hosting or access lists. Occurrence raw payloads are never sent.
+- **Left out on purpose:** product writes, manual error creation, push sign-up, sidebar unread counts, to-dos and approvals on Home.
+- **Open / unchanged:** viewers can change error status and convert errors; converting twice makes two tickets; the HTML product page lists API key names and prefixes to anyone with product access.
+- Spectacular needs `ENUM_NAME_OVERRIDES` when a new `status`/`type` choice field appears; `StatusEnum` and `TypeEnum` stay the ticket ones.
