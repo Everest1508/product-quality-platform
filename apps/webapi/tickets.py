@@ -14,7 +14,9 @@ from rest_framework.response import Response
 
 from apps.accounts.models import Membership
 from apps.core.pagination import PAGE_SIZES, paginate
+from apps.ingestion.models import ErrorGroup
 from apps.notifications import reads
+from apps.notifications.models import Notification
 from apps.products.access import (accessible_error_groups, accessible_products, accessible_tickets,
                                   product_users, require_ticket_access, visible_ticket_people)
 from apps.tickets import mentions, service
@@ -67,6 +69,9 @@ class MetaSerializer(serializers.Serializer):
     ticket_priorities = ChoiceOptionSerializer(many=True)
     ticket_types = ChoiceOptionSerializer(many=True)
     roles = ChoiceOptionSerializer(many=True)
+    error_statuses = ChoiceOptionSerializer(many=True)
+    error_severities = ChoiceOptionSerializer(many=True)
+    notification_kinds = ChoiceOptionSerializer(many=True)
 
 
 class TicketFiltersSerializer(serializers.Serializer):
@@ -280,6 +285,9 @@ class MetaView(WebAPIView):
             "ticket_priorities": _options(Ticket.Priority.choices),
             "ticket_types": _options(Ticket.TicketType.choices),
             "roles": _options(Membership.Role.choices),
+            "error_statuses": _options(ErrorGroup.STATUS_CHOICES),
+            "error_severities": _options(ErrorGroup.SEVERITY_CHOICES),
+            "notification_kinds": _options(Notification.Kind.choices),
         }).data)
 
 

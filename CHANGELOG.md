@@ -10,6 +10,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.93.0] "Cisticola" — 2026-11-26 · home, projects, errors, search and alerts for the new web app
+
+> In short: The new web app can now show the home page, projects, errors, search and notifications, and error lists sort severity from worst to mildest.
+
+### New
+
+- **The new web app has more screens to build on.** It can show your home page, projects, errors, search and notifications. It can also change an error's status, turn an error into a ticket and mark notifications read. Each person only sees what they can see today.
+
+### Fixed
+
+- **Sorting errors by severity now goes by how serious they are.** It was alphabetical, so medium and low sat in the wrong places.
+- **A broken web address no longer crashes the error list.** An unreadable project filter now shows an empty list.
+
 ## [1.92.0] "Barbet" — 2026-11-26 · work on tickets from the new web app
 
 > In short: The new web app can now create and change tickets, and the current ticket edit page no longer shows people from other companies.

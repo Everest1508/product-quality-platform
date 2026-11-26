@@ -166,7 +166,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # tags in this repo, so `git describe` yields only a commit hash, which is not
 # something to show a user. Bump this when cutting a release, and start a new
 # "## [Unreleased]" block in CHANGELOG.md above the one you just closed.
-APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "1.92.0")
+APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "1.93.0")
 # CardSnap cloud backup: days erased cards wait before purge_cardsnap_cards removes them; the consent text version
 # the app must have shown; days the staff-access log is kept.
 CARDSNAP_RETENTION_DAYS = int(os.environ.get("CARDSNAP_RETENTION_DAYS", "30"))
@@ -224,6 +224,13 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1",
     "SERVE_INCLUDE_SCHEMA": False,
     "PREPROCESSING_HOOKS": ["apps.webapi.schema.only_web_api"],
+    # Several things are called "status" and "type"; each set of choices needs its own name. The ticket ones keep theirs.
+    "ENUM_NAME_OVERRIDES": {
+        "StatusEnum": "apps.tickets.models.Ticket.Status",
+        "TypeEnum": "apps.tickets.models.Ticket.TicketType",
+        "ErrorStatusEnum": "apps.ingestion.models.ErrorGroup.STATUS_CHOICES",
+        "TargetTypeEnum": ["ticket", "error"],
+    },
 }
 
 # TLS ends at the reverse proxy in front of the container. Set this to 1 there so
