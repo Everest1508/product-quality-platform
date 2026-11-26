@@ -148,7 +148,7 @@ All need a company. `403 forbidden` means your role may not do it; the `message`
   `DELETE profile/apps/<id>/` signs that app out.
 - **To-dos** are private to you, from every workspace, as on Home. `GET todos/` (already sorted), `POST todos/`
   `{text, priority? 1-3, due?}`, `POST todos/<id>/done/` `{done, hours?}` (**sets, not a toggle**; `hours` like
-  `1h 30m`, 0 to 24, goes on today's DSR in the current workspace; the current state again changes nothing),
+  `1h 30m`, 0 to 24, goes on today's DSR in the current workspace; the current state again changes nothing; reopening removes only today's DSR row, and earlier days' rows never change),
   `DELETE todos/<id>/`, `POST todos/clear-done/` -> `{deleted}`.
 - **Reports, owners and admins.** `GET reports/` catalogue, groups, periods. `GET reports/<key>/` (`period` or
   `start`+`end`, `product`, `person`): `columns`, `rows` of ready-to-show text (first 500; `total` is all),

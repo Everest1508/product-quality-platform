@@ -28,6 +28,7 @@ New, Better, Fixed and Security lists. Older releases are below the newest.
 - **A very large number in a cost estimate no longer breaks the estimates list.** Numbers far outside real prices count as zero, and day counts must be whole numbers.
 - **Sorting surveys by responses works.** The page showed an error before.
 - **Surveys only accept scores on their own scale.** A one to five survey could receive a ten and change its average.
+- **Ticking an old to-do again adds it to today's DSR.** It used to change the hours on the earlier day and add nothing to today.
 
 ### Security
 

@@ -47,12 +47,14 @@ def set_done(todo, company, done, hours=None):
 
 
 def sync_dsr(todo, company, hours=None):
-    """A finished to-do becomes today's DSR row with user-entered hours; undoing it removes the row."""
+    """A finished to-do becomes today's DSR row with user-entered hours; undoing it removes that row.
+    Rows from earlier days are closed: never changed or removed, even when the to-do is ticked again."""
     from decimal import Decimal
     from apps.dsr.models import DSREntry
 
     today = timezone.localdate()
-    rows = DSREntry.objects.filter(company=company, user=todo.user, source="todo", source_id=todo.dsr_source_id)
+    rows = DSREntry.objects.filter(company=company, user=todo.user, date=today, source="todo",
+                                   source_id=todo.dsr_source_id)
     if todo.done:
         hours_val = hours if hours is not None else (todo.hours_spent or Decimal("0.00"))
         created_str = timezone.localtime(todo.created_at).strftime("%I:%M %p").lstrip("0") if todo.created_at else ""
@@ -69,7 +71,7 @@ def sync_dsr(todo, company, hours=None):
         else:
             rows.update(hours_spent=hours_val, notes=notes)
     else:
-        rows.filter(date=today).delete()  # a past day is closed, so leave it alone
+        rows.delete()
 
 
 def notify_overdue(user, company):
