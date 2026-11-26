@@ -15,7 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from apps.accounts.access import NO_WORKSPACE_MESSAGE, has_no_workspace
 from apps.accounts.forms import CompanyCreateForm, LoginForm, ProfileForm, TeamCreateMemberForm, TeamEditForm
-from apps.accounts import throttle
+from apps.accounts import signin, throttle
 from apps.accounts.models import Company, ExternalAccessToken, ExternalAuthCode, Membership
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin, LoginRequiredMixin
 from apps.core.redirects import safe_next
@@ -61,32 +61,16 @@ class LoginView(View):
         destination = safe_next(request.POST.get("next"))
         form = LoginForm(request.POST)
         if form.is_valid():
-            username_or_email = form.cleaned_data["username"]
-            password = form.cleaned_data["password"]
-            if throttle.is_blocked(request, username_or_email):
-                form.add_error(None, throttle.BLOCKED_MESSAGE)
+            outcome = signin.sign_in(request, form.cleaned_data["username"], form.cleaned_data["password"])
+            if outcome == signin.OK:
+                return redirect(destination or "accounts:dashboard")
+            message = {signin.BLOCKED: throttle.BLOCKED_MESSAGE, signin.NO_WORKSPACE: NO_WORKSPACE_MESSAGE,
+                       signin.INVALID: signin.INVALID_MESSAGE}[outcome]
+            form.add_error(None, message)
+            if outcome == signin.BLOCKED:
                 response = self._render(request, form, request.POST.get("next"))
                 response.status_code = 429
                 return response
-            user = User.objects.filter(email=username_or_email).first()
-            if not user:
-                user = User.objects.filter(username=username_or_email).first()
-            if user:
-                authenticated = authenticate(request, username=user.username, password=password)
-                if authenticated:
-                    throttle.record_success(request, username_or_email)
-                    if has_no_workspace(authenticated):
-                        # Said only once the password is right, so it cannot be
-                        # used to probe which accounts exist.
-                        form.add_error(None, NO_WORKSPACE_MESSAGE)
-                        return self._render(request, form, request.POST.get("next"))
-                    login(request, authenticated)
-                    return redirect(destination or "accounts:dashboard")
-            throttle.record_failure(request, username_or_email)
-            # Deliberately one message for "no such user" and "wrong password".
-            # Naming which half was wrong turns the form into a probe for
-            # whether an account exists.
-            form.add_error(None, "Incorrect username or password.")
         return self._render(request, form, request.POST.get("next"))
 
     def _render(self, request, form, next_url):
