@@ -31,6 +31,13 @@ urlpatterns = [
     path("v1/tickets/filters/", tickets.TicketFiltersView.as_view()),
     path("v1/tickets/<int:pk>/", tickets.TicketDetailView.as_view()),
     path("v1/tickets/<int:pk>/comments/", tickets.TicketCommentsView.as_view()),
+    path("v1/tickets/<int:pk>/status/", tickets.TicketStatusView.as_view()),
+    path("v1/tickets/<int:pk>/priority/", tickets.TicketPriorityView.as_view()),
+    path("v1/tickets/<int:pk>/assign/", tickets.TicketAssignView.as_view()),
+    path("v1/tickets/<int:pk>/deadline/", tickets.TicketDeadlineView.as_view()),
+    path("v1/tickets/<int:pk>/follow/", tickets.TicketFollowView.as_view()),
+    path("v1/tickets/people/", tickets.TicketPeopleView.as_view()),
+    path("v1/tickets/bulk-delete/", tickets.TicketBulkDeleteView.as_view()),
     path("v1/schema/", SchemaView.as_view()),
     re_path(r"^.*$", not_found),  # must stay last
 ]

@@ -10,6 +10,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.92.0] "Barbet" — 2026-11-26 · work on tickets from the new web app
+
+> In short: The new web app can now create and change tickets, and the current ticket edit page no longer shows people from other companies.
+
+### New
+
+- **The new web app can create and change tickets.** It covers creating, editing, deleting, comments, status, priority, who is assigned, due dates and following. History and notices work the same as on the current pages, and each person can only do what they can do today.
+
+### Fixed
+
+- **People assigned from the edit page are now told.** Adding someone while editing a ticket sends them the same notice as assigning them anywhere else.
+
+### Security
+
+- **The ticket edit page only offers people from your company.** It could list, and assign, accounts belonging to other companies. People already on a ticket stay listed.
+
 ## [1.91.0] "Anhinga" — 2026-11-26 · tickets reach the new web app, and sorting makes sense
 
 > In short: The new web app can now show tickets, and on the current pages you can search by ticket name while priority and status sort in a sensible order.

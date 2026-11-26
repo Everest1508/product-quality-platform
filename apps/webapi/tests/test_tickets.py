@@ -127,14 +127,6 @@ class AccessTest(TicketCase):
             self.assertError(self.c.get(url), 403, "no_company")
         self.assertEqual(self.c.get(META).status_code, 200)
 
-    def test_read_only(self):
-        self.as_user(self.ann)
-        token = self.c.get(BASE + "session/").cookies["csrftoken"].value
-        for url in self.urls():
-            for method in (self.c.post, self.c.put, self.c.patch, self.c.delete):
-                self.assertError(method(url, {}, format="json", HTTP_X_CSRFTOKEN=token), 405, "method_not_allowed")
-        self.assertEqual(Ticket.objects.count(), 6)
-
 
 class MetaAndFiltersTest(TicketCase):
     def test_meta_follows_the_models(self):
