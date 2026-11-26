@@ -1,6 +1,6 @@
 # CRM API plan (for a separate React frontend)
 
-Status: **plan, not built.** This file is the contract we build the backend to. `API.md` documents the CardSnap
+Status: **sign-in is built (1.90.0, `apps/webapi/`); the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
 mobile API that already exists; this one is about the team web app.
 
 ## Where we are
@@ -59,6 +59,33 @@ Not recommended: GraphQL (a lot of new machinery for no gain here), or rewriting
 - **Realtime:** `/ws/presence/` and `/ws/inbox/` already exist. Cookie sockets only work on the same parent domain; for
   other origins, accept `?token=` as `/ws/inbox/` does.
 
+## As built (sign-in)
+
+- Signed out is `401 not_authenticated` (`no_workspace` for someone just removed from every team). `403 csrf_failed` means reload
+  the token and retry; it is not "no access". Every write needs `X-CSRFToken`; the token **changes at login**, so read the cookie each time.
+- `GET /session/` sets the `csrftoken` cookie even on 401. Call it before the first login.
+- Failed login is never 401/403: `400 invalid_credentials`, `400 no_workspace`, `400 invalid` (+ `fields`),
+  `429 too_many_attempts`. The general limit answers `429 rate_limited` with `Retry-After`.
+- Signed-out limits count by `REMOTE_ADDR` (never `X-Forwarded-For`).
+- With no company chosen, the active one is the most recently joined.
+- Nothing under `/api/web/` redirects or answers HTML, including unknown paths and a missing final slash (404).
+
+## Production settings the React app needs
+
+**Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
+the same shape as the Vite proxy. Set: `DJANGO_ALLOWED_HOSTS` (add the host, and the proxy must pass `Host` through),
+`CSRF_TRUSTED_ORIGINS` (add `https://<host>`), `DJANGO_BEHIND_HTTPS_PROXY=1`, `DJANGO_DEBUG=False` with real secret keys, and
+secure cookies (`SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`: not set in settings today).
+
+**Two hosts under one parent domain** needs the above plus `SESSION_COOKIE_DOMAIN` and `CSRF_COOKIE_DOMAIN`
+(`.example.com`, which shares the cookies with every subdomain), the React origin in `CSRF_TRUSTED_ORIGINS`, and **code**:
+today's CORS settings allow any origin without cookies for the Serop and lead paths, and the web API needs exactly one origin
+with cookies; the two cannot both be expressed in those settings.
+
+**Either way:** behind a proxy `REMOTE_ADDR` is the proxy, so every visitor shares one signed-out allowance (20/min) and one
+login-failure allowance (30 per 15 min). The server must be given the real client address by a proxy it trusts before going live.
+Throttle counts are per process; use a shared cache with more than one worker.
+
 ## Endpoint map
 
 "From" is the existing web route the endpoint replaces. Everything here is **to build** unless marked *exists*.
@@ -66,8 +93,9 @@ Not recommended: GraphQL (a lot of new machinery for no gain here), or rewriting
 ### Session and team (`apps/accounts`)
 | Endpoint | From |
 |---|---|
-| `POST /session/login/`, `POST /session/logout/`, `GET /session/` (user, role, active company, companies, feature flags) | `login/`, `logout/` |
-| `POST /session/company/` switch active company | `company/switch/` |
+| *exists* `GET /session/` `{user, company, companies}` (no feature flags yet; `company` is `null` for staff with no company), `POST /session/login/` `{username, password}`, `POST /session/logout/` (204) | `login/`, `logout/` |
+| *exists* `POST /session/company/` `{company_id}` | `company/switch/` |
+| *exists* `GET /schema/` OpenAPI (signed in), or `manage.py spectacular --file schema.yml` | |
 | `POST /companies/` create (first-run setup) | `company/setup/` |
 | `GET/POST /team/`, `POST /team/invite/`, `GET/PATCH/DELETE /team/<id>/` | `team/...` |
 | `GET/PATCH /profile/`, `GET/PATCH /profile/notifications/`, `DELETE /profile/apps/<id>/` | `profile/...` |

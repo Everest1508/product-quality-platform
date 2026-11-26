@@ -1248,3 +1248,9 @@ decided what and strike the item** rather than deleting it.
 - `POST /api/app-auth/scan-feedback` (`apps/appauth/scanfeedback.py`): strict allow-lists, 4 KB cap, 120/min per user. The row has **no user, no IP, no card text**; one status + confidence column per field so the admin page is one aggregate query. Retention `SCAN_FEEDBACK_RETENTION_DAYS` (400) in `purge_cardsnap_cards`.
 - Admin `/app-users/scan-quality/` (`quality_web.py`): overall fix rate = all fixes / all field results; compare shows version B minus A (green = lower).
 - The privacy wording ("Improving scanning", "Settings > Help improve scanning") was written from the brief; check it against the app's own privacy screen before release.
+
+## 2026-11-26 (web API phase 1: sign-in, 1.90.0 "Zeledonia")
+- New `apps/webapi/` under `/api/web/v1/` (not an installed app: no models). `WebAPIView` = session cookie + CSRF, 401 when signed out, JSON-only, own throttles and `{code, message, fields?}` handler, so other APIs are unaffected. Unknown paths and crashes are JSON (catch-all route + `JsonServerErrorMiddleware`), also with DEBUG on; `CSRF_FAILURE_VIEW` is JSON only under `/api/web/`.
+- The sign-in rule moved to `apps/accounts/signin.py`, used by the HTML page and the API; active-company choice is `access.pick_membership`, used by the middleware too.
+- Under `/api/web/` a removed team member is signed out without a redirect or a queued toast. API actions queue **no** Django messages (an exception to the "every mutating view calls messages" rule, as for Serop).
+- Signed-out throttles use REMOTE_ADDR on purpose (as `accounts/throttle.py`). **Open before production:** real client IP behind the proxy, secure cookie settings, one-origin vs two-host (see crm_api.md).

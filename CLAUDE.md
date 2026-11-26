@@ -76,6 +76,10 @@ The same domain logic exists in two places and both must be kept in sync:
 - `errors/capture/` dedups by `sha256` fingerprint into `ErrorGroup` (+ one `ErrorOccurrence` per hit), bumping `occurrence_count`.
 - `feedback/`, `tickets/`, `tickets/<id>/status/` — see `apps/ingestion/serializers.py`, where all the create logic lives (`serializer.create` / `.save`).
 
+### Web API (`/api/web/v1/`)
+
+`apps/webapi/`: the JSON API for the React app (separate repo). Every view builds on `base.WebAPIView` (session cookie + CSRF, 401 signed out, JSON errors `{code, message, fields?}`). Call existing services and `accessible_*` / `require_*` helpers, never copy rules. No Django messages. `urls.py` ends in a JSON catch-all that must stay last. Check the schema with `manage.py spectacular --fail-on-warn`. What is built and what is planned: `crm_api.md`.
+
 ### Cross-cutting side effects
 
 - **Discord notifications:** `apps/products/webhook.py`. `notify_ticket_created`, `notify_error_captured`, `notify_ticket_status_changed`, etc. POST an embed to the product's `discord_webhook_url` (best-effort, 5s timeout). Users with a `discord_id` get `@`-mentioned. Call these after the relevant state change.
