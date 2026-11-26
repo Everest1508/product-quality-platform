@@ -1274,3 +1274,10 @@ decided what and strike the item** rather than deleting it.
 - **Left out on purpose:** product writes, manual error creation, push sign-up, sidebar unread counts, to-dos and approvals on Home.
 - **Open / unchanged:** viewers can change error status and convert errors; converting twice makes two tickets; the HTML product page lists API key names and prefixes to anyone with product access.
 - Spectacular needs `ENUM_NAME_OVERRIDES` when a new `status`/`type` choice field appears; `StatusEnum` and `TypeEnum` stay the ticket ones.
+
+## 2026-11-26 (web API batch 5: team, profile, to-dos, reports, 1.94.0 "Darter")
+- Shared with the HTML pages: `apps/accounts/team.py` (list rules, who may be edited/removed, add/edit/remove/profile with side effects; `wind_down_member` moved here), `accounts.overview.connected_apps`, `todos.add/set_done/parse_time`. The API validates with the website's own team and profile forms; reports reuse `RunView().context`.
+- **Fixed, found by probing the old pages:** an admin's direct POST to `/team/<owner>/edit/` demoted the owner or changed their email (the page only hid the button); `ProfileForm` let anyone take another account's email; a to-do time like 100000 hours made every to-do read 500; extreme report dates 500'd; xlsx exports turned text starting `=` into formulas.
+- **Found on local data:** lead reports still used the pre-1.79.0 stage names (funnel KeyError, won leads counted as open, nothing counted as won). Funnel columns now come from `Lead.Status`. The old "run every report" test created no leads.
+- Role sort is by rank (was alphabetical). API hides email and Discord id from non-admins (and blocks their email search). To-do done is a set, not a toggle.
+- **Open / unchanged:** the HTML team list shows every member's email to everyone; the add-member form does not apply the password rules; admins can edit, demote or remove other admins and can change a member's sign-in email (which is global, across workspaces); removing someone leaves their product access rows, which return if re-added; to-dos are listed across workspaces and log DSR to the current one.

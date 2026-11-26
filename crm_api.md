@@ -1,6 +1,6 @@
 # CRM API plan (for a separate React frontend)
 
-Status: **sign-in (1.90.0), tickets (1.91.0 read, 1.92.0 changes) and home, products, errors, search and notifications (1.93.0) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
+Status: **sign-in (1.90.0), tickets (1.91.0 read, 1.92.0 changes) home, products, errors, search and notifications (1.93.0), and team, profile, to-dos and reports (1.94.0) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
 mobile API that already exists; this one is about the team web app.
 
 ## Where we are
@@ -130,6 +130,33 @@ All of these need a company (`403 no_company`). Anything in a product you cannot
 - **Not built:** creating or editing products (and versions, access, API keys, milestones), creating an error by hand,
   browser push sign-up, and the sidebar's unread ticket and error counts.
 
+## As built (team, profile, to-dos, reports)
+
+All need a company. `403 forbidden` means your role may not do it; the `message` says why.
+
+- **Team.** `GET team/` (`q`, `role`, `sort` = `name|role|joined` with `-`, default `-role` = owner first; paged) with
+  `role_counts` and `can_manage`. `id` is the **membership id** (paths); `user_id` is for assignees. `email` and
+  `discord_id` are `null` unless you are an owner, admin or that person; only owners and admins can search by email.
+  `GET team/<id>/` adds their open tickets **that you can open** and counts.
+- **Team changes, owners and admins:** `POST team/` `{username, email, password, role, first_name?, last_name?}` -> 201;
+  `PATCH team/<id>/` (only what changes: names, email, discord_id, role, is_leave_approver, late_exempt);
+  `DELETE team/<id>/` 204 (open tickets lose them, off payroll from today). **The owner cannot be edited or removed
+  here**, nobody removes themselves, and the owner role cannot be given. Field errors are the website's, in `fields`.
+  There is no password reset or change endpoint (the website has none).
+- **Profile.** `GET/PATCH profile/` (names, email, discord_id; never the username). An email another account uses is
+  refused. `GET profile/notifications/`, `POST {kind, enabled}` -> the full list. `GET profile/apps/`,
+  `DELETE profile/apps/<id>/` signs that app out.
+- **To-dos** are private to you, from every workspace, as on Home. `GET todos/` (already sorted), `POST todos/`
+  `{text, priority? 1-3, due?}`, `POST todos/<id>/done/` `{done, hours?}` (**sets, not a toggle**; `hours` like
+  `1h 30m`, 0 to 24, goes on today's DSR in the current workspace; the current state again changes nothing),
+  `DELETE todos/<id>/`, `POST todos/clear-done/` -> `{deleted}`.
+- **Reports, owners and admins.** `GET reports/` catalogue, groups, periods. `GET reports/<key>/` (`period` or
+  `start`+`end`, `product`, `person`): `columns`, `rows` of ready-to-show text (first 500; `total` is all),
+  `numeric_columns`, `kpis`, filter choices. Wrong filter values are ignored, as on the website. Downloads:
+  `?export=csv|xlsx` (not `format`) as a plain link.
+- **Not built:** creating a company, the SDK guide text, the activity summary and audit log pages (the audit log is
+  also a report), dashboards per product.
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
@@ -157,8 +184,8 @@ Throttle counts are per process; use a shared cache with more than one worker.
 | *exists* `POST /session/company/` `{company_id}` | `company/switch/` |
 | *exists* `GET /schema/` OpenAPI (signed in), or `manage.py spectacular --file schema.yml` | |
 | `POST /companies/` create (first-run setup) | `company/setup/` |
-| `GET/POST /team/`, `POST /team/invite/`, `GET/PATCH/DELETE /team/<id>/` | `team/...` |
-| `GET/PATCH /profile/`, `GET/PATCH /profile/notifications/`, `DELETE /profile/apps/<id>/` | `profile/...` |
+| *exists* `GET/POST /team/`, `GET/PATCH/DELETE /team/<id>/` (no separate invite path) | `team/...` |
+| *exists* `GET/PATCH /profile/`, `GET/POST /profile/notifications/`, `GET /profile/apps/`, `DELETE /profile/apps/<id>/` | `profile/...` |
 
 ### Home and reports (`apps/dashboards`, `apps/reports`)
 | Endpoint | From |
@@ -166,8 +193,8 @@ Throttle counts are per process; use a shared cache with more than one worker.
 | *exists* `GET /home/` personal dashboard (`get_personal_dashboard_data`) | `dashboards/` |
 | `GET /dashboards/product/<id>/`, `GET /dashboards/summary/` | `dashboards/product/...`, `reports/` |
 | `GET /audit/` (owners and admins) | `dashboards/audit/` |
-| `GET/POST /todos/`, `POST /todos/<id>/toggle/`, `DELETE /todos/<id>/`, `POST /todos/clear-done/` | `dashboards/todos/...` |
-| `GET /reports/`, `GET /reports/<key>/` (+ `?format=csv\|xlsx` download) | `reports/...` |
+| *exists* `GET/POST /todos/`, `POST /todos/<id>/done/`, `DELETE /todos/<id>/`, `POST /todos/clear-done/` | `dashboards/todos/...` |
+| *exists* `GET /reports/`, `GET /reports/<key>/` (+ `?export=csv\|xlsx` download) | `reports/...` |
 | *exists* `GET /search/?q=` (already scoped by access) | `search/` |
 
 ### Products (`apps/products`)
