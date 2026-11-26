@@ -1,7 +1,7 @@
 """Tickets, errors, customer feedback, leads and projects."""
 
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, time, timedelta
 
 from django.db.models import Count, Max, Min, Q
@@ -231,23 +231,23 @@ def app_feedback(ctx):
                   [("Ratings", f"{sum(r[2] for r in rows):,}")])
 
 
-@report("lead-funnel", "Lead funnel by month", "customers", "How many leads each month reached contacted, qualified and converted.",
+@report("lead-funnel", "Lead funnel by month", "customers", "How many of each month's leads are at each stage today.",
         "RPT-043", icon="target", admin=True, filters=("period",))
 def lead_funnel(ctx):
     a, b = _bounds(ctx)
     leads = list(Lead.objects.filter(company=ctx.company, is_submission=False, created_at__range=(a, b)))
-    per = defaultdict(lambda: dict.fromkeys(("new", "contacted", "qualified", "converted", "lost"), 0))
+    per = defaultdict(Counter)
     days = []
     for l in leads:
         per[timezone.localtime(l.created_at).strftime("%Y-%m")][l.status] += 1
         if l.converted_at:
             days.append((l.converted_at - l.created_at).days)
-    rows = [[m, sum(v.values()), v["new"], v["contacted"], v["qualified"], v["converted"], v["lost"],
-             round(v["converted"] * 100 / sum(v.values()), 1)] for m, v in sorted(per.items())]
-    conv = sum(r[5] for r in rows)
-    return Result(["Month received", "Leads", "Still new", "Contacted", "Qualified", "Converted", "Lost", "Converted %"], rows,
-                  [("Leads", f"{len(leads):,}"), ("Converted", f"{conv:,}"),
-                   ("Median days to convert", f"{int(statistics.median(days))}" if days else "—")],
+    stages = Lead.Status.choices  # one column per stage, so a new or renamed stage cannot be missed
+    rows = [[m, sum(v.values()), *[v[key] for key, _ in stages],
+             round(v[Lead.Status.WON] * 100 / sum(v.values()), 1)] for m, v in sorted(per.items())]
+    return Result(["Month received", "Leads", *[label for _, label in stages], "Won %"], rows,
+                  [("Leads", f"{len(leads):,}"), ("Won", f"{sum(v[Lead.Status.WON] for v in per.values()):,}"),
+                   ("Median days to project", f"{int(statistics.median(days))}" if days else "—")],
                   "Counts show where each month's leads stand today.")
 
 

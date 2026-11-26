@@ -161,7 +161,7 @@ def error_response_time(ctx):
 def lead_stale(ctx):
     now = timezone.now()
     rows = []
-    for l in Lead.objects.filter(company=ctx.company, is_submission=False).exclude(status__in=("converted", "lost")).annotate(last=Max("logs__created_at")):
+    for l in Lead.objects.filter(company=ctx.company, is_submission=False).exclude(status__in=(Lead.Status.WON, Lead.Status.LOST)).annotate(last=Max("logs__created_at")):
         t = l.last or l.created_at
         rows.append([l.full_name, l.company_name, l.need, l.get_status_display(), l.created_at, l.last, (now - t).days])
     rows.sort(key=lambda r: -r[6])
@@ -169,7 +169,7 @@ def lead_stale(ctx):
                   [("Open leads", f"{len(rows):,}"), ("Idle 7+ days", f"{sum(r[6] >= 7 for r in rows):,}")])
 
 
-@report("lead-demand", "What leads ask for", "customers", "Leads by what they need, how many convert, and how fast.",
+@report("lead-demand", "What leads ask for", "customers", "Leads by what they need, how many are won, and how fast they become a project.",
         "RPT-046", icon="target", admin=True, filters=("period",))
 def lead_demand(ctx):
     a, b = _bounds(ctx)
@@ -177,9 +177,9 @@ def lead_demand(ctx):
     for l in Lead.objects.filter(company=ctx.company, is_submission=False, created_at__range=(a, b)):
         d = per[l.need or "Not said"]
         d["n"] += 1
-        if l.status == "converted":
+        if l.status == Lead.Status.WON:
             d["c"] += 1
             if l.converted_at:
                 d["d"].append((l.converted_at - l.created_at).days)
     rows = sorted(([k, d["n"], d["c"], round(d["c"] * 100 / d["n"], 1), int(statistics.median(d["d"])) if d["d"] else None] for k, d in per.items()), key=lambda r: -r[1])
-    return Result(["Need", "Leads", "Converted", "Converted %", "Median days to convert"], rows, [("Leads", f"{sum(r[1] for r in rows):,}")])
+    return Result(["Need", "Leads", "Won", "Won %", "Median days to project"], rows, [("Leads", f"{sum(r[1] for r in rows):,}")])

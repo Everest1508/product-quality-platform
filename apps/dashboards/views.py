@@ -247,10 +247,10 @@ class TodoListView(TodoMixin, View):
         text = request.POST.get("text", "").strip()[:300]
         if text:
             priority = request.POST.get("priority")
-            Todo.objects.create(
-                user=request.user, company=request.company, text=text,
+            todo_service.add(
+                request.user, request.company, text,
+                priority=int(priority) if priority in ("1", "2", "3") else None,
                 due=_parse_date(request.POST.get("due"), None),
-                priority=int(priority) if priority in ("1", "2", "3") else Todo.Priority.MEDIUM,
             )
             messages.success(request, f'Added "{text}".')
         else:
@@ -261,20 +261,11 @@ class TodoListView(TodoMixin, View):
 class TodoToggleView(TodoMixin, View):
     def post(self, request, pk):
         todo = get_object_or_404(Todo, pk=pk, user=request.user)
-        todo.done = not todo.done
-        todo.completed_at = timezone.now() if todo.done else None
-
-        hours_raw = request.POST.get("hours", "").strip()
-        if todo.done and hours_raw:
-            from apps.dsr.duration import parse_hours
-            parsed = parse_hours(hours_raw)
-            if parsed is not None and parsed >= 0:
-                todo.hours_spent = parsed
-        elif not todo.done:
-            todo.hours_spent = None
-
-        todo.save(update_fields=["done", "completed_at", "hours_spent"])
-        todo_service.sync_dsr(todo, request.company, hours=todo.hours_spent)
+        try:
+            hours = todo_service.parse_time(request.POST.get("hours", "").strip())
+        except ValueError:
+            hours = None  # the to-do is still ticked off; an unusable time is left out
+        todo_service.set_done(todo, request.company, not todo.done, hours)
         time_msg = f" ({todo.hours_display} logged to DSR)" if (todo.done and todo.hours_spent) else ""
         messages.success(
             request,

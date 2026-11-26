@@ -2,16 +2,22 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
-from apps.accounts.models import Membership
+from apps.accounts.models import ExternalAccessToken, Membership
 from apps.attendance.models import AttendanceRecord
 from apps.core import kudos
 from apps.dashboards.models import ActivityLog
 from apps.dsr.duration import format_hm
 from apps.dsr.models import DSREntry
 from apps.products.access import accessible_products, accessible_tickets
+
+
+def connected_apps(user):
+    """The apps signed in as this person right now."""
+    return (ExternalAccessToken.objects.filter(user=user, revoked_at__isnull=True)
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())))
 
 
 def my_overview(user, company):

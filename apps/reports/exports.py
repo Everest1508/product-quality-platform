@@ -101,6 +101,13 @@ def xlsx_file(report, ctx, result):
     about.column_dimensions["A"].width = 20
     about.column_dimensions["B"].width = 80
 
+    # Everything typed by a person stays text: openpyxl would turn a leading "=" into a live formula.
+    for sheet in wb:
+        for row in sheet.iter_rows():
+            for c in row:
+                if isinstance(c.value, str):
+                    c.data_type = "s"
+
     buf = io.BytesIO()
     wb.save(buf)
     resp = HttpResponse(buf.getvalue(), content_type=XLSX)
