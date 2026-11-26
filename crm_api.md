@@ -1,6 +1,6 @@
 # CRM API plan (for a separate React frontend)
 
-Status: **sign-in (1.90.0) and read-only tickets (1.91.0) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
+Status: **sign-in (1.90.0) and tickets (1.91.0 read, 1.92.0 changes) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
 mobile API that already exists; this one is about the team web app.
 
 ## Where we are
@@ -70,7 +70,7 @@ Not recommended: GraphQL (a lot of new machinery for no gain here), or rewriting
 - With no company chosen, the active one is the most recently joined.
 - Nothing under `/api/web/` redirects or answers HTML, including unknown paths and a missing final slash (404).
 
-## As built (tickets, read only)
+## As built (tickets)
 
 - List filters: `q`, `status`, `priority`, `type`, `product` (id), `assigned` (`me`, `unassigned`, user id), `overdue`
   (any non-empty value is on), `sort` (`created|updated|priority|status|title`, `-` reverses; default `-created`),
@@ -85,6 +85,21 @@ Not recommended: GraphQL (a lot of new machinery for no gain here), or rewriting
 - `tickets/filters/` assignees: people who can open a product the viewer can open, plus assignees of visible tickets.
 - Descriptions and comments are plain text. Mentions are `@username` in the body, listed in `mentions`.
 - Comments are paged, 100 a page. A signed-in person with no company gets `403 no_company`.
+
+**Changes (1.92.0).** The side effects live in `apps/tickets/service.py`, shared with the HTML pages.
+- `POST /tickets/` `{title, description?, type=bug, priority=medium, product?, assignees?, deadline?}` -> 201 ticket + `warning`
+  (company members who cannot open the product are left out and named there, as on the HTML form).
+- `PATCH /tickets/<id>/` any of `title, description, type, priority, assignees, deadline`. `status` and `product` are refused:
+  status has its own endpoint (so its side effects always run) and a ticket cannot change product.
+- `POST .../status/ {status}`, `/priority/ {priority}`, `/assign/ {assignees}`, `/deadline/ {deadline|null}`: sending the
+  current value does nothing. A bad status is `400 invalid_status`. These and PATCH answer the list item + `warning`.
+- `/assign/` and PATCH accept only people who can open the ticket, plus current assignees. `/assign/` also moves
+  open -> assigned and back; PATCH does not (as the HTML edit page).
+- `POST .../follow/ {following}` (not a toggle), `POST .../comments/ {body}` -> 201 comment.
+- `DELETE /tickets/<id>/` 204; `POST /tickets/bulk-delete/ {ids}` (max 100) -> `{deleted}`. Owners and admins, or the
+  creator (`can_delete` on the detail).
+- `GET /tickets/people/?product=<id>` who can be assigned or mentioned.
+- **Any role that can open a ticket, viewers included, can change it** (today's rule). Deadlines: years 1970 to 9000.
 
 ## Production settings the React app needs
 
@@ -141,13 +156,12 @@ Throttle counts are per process; use a shared cache with more than one worker.
 ### Tickets (`apps/tickets`; the product-scoped lists are the same endpoint with `?product=`)
 | Endpoint | From |
 |---|---|
-| *exists* `GET /tickets/` (filters above), `GET /tickets/filters/` | `tickets/`, `list/` |
-| *exists* `GET /tickets/<id>/`, `GET /tickets/<id>/comments/` | `<id>/` |
-| `POST /tickets/`, a board view (`kanban/`) | `create/`, `kanban/` |
-| `PATCH/DELETE /tickets/<id>/` | `<id>/`, `edit/`, `delete/` |
-| `POST /tickets/<id>/status/`, `/priority/`, `/assign/`, `/deadline/`, `/follow/` | same names |
-| `POST /tickets/<id>/comments/` | `comment/` |
-| `POST /tickets/bulk-delete/` | `bulk-delete/` |
+| *exists* `GET/POST /tickets/`, `GET /tickets/filters/`, `GET /tickets/people/` | `tickets/`, `list/`, `create/` |
+| *exists* `GET/PATCH/DELETE /tickets/<id>/` | `<id>/`, `edit/`, `delete/` |
+| *exists* `POST /tickets/<id>/status/`, `/priority/`, `/assign/`, `/deadline/`, `/follow/` | same names |
+| *exists* `GET/POST /tickets/<id>/comments/` | `comment/` |
+| *exists* `POST /tickets/bulk-delete/` | `bulk-delete/` |
+| no board endpoint: the React board asks `GET /tickets/?status=` once per column | `kanban/` |
 
 Rule: every ticket query goes through `accessible_tickets`; every object through `require_ticket_access`. Status changes
 call `Ticket.transition_to()` (this also writes the DSR entry).
