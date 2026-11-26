@@ -13,8 +13,11 @@ from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.accounts.models import Membership
+from apps.automation.models import AutoTicketRule
 from apps.core.pagination import PAGE_SIZES, paginate
+from apps.feedback.models import Survey
 from apps.ingestion.models import ErrorGroup
+from apps.leads.models import Lead
 from apps.notifications import reads
 from apps.notifications.models import Notification
 from apps.products.access import (accessible_error_groups, accessible_products, accessible_tickets,
@@ -72,6 +75,11 @@ class MetaSerializer(serializers.Serializer):
     error_statuses = ChoiceOptionSerializer(many=True)
     error_severities = ChoiceOptionSerializer(many=True)
     notification_kinds = ChoiceOptionSerializer(many=True)
+    lead_statuses = ChoiceOptionSerializer(many=True)
+    survey_types = ChoiceOptionSerializer(many=True)
+    survey_statuses = ChoiceOptionSerializer(many=True)
+    rule_triggers = ChoiceOptionSerializer(many=True)
+    rule_actions = ChoiceOptionSerializer(many=True)
 
 
 class TicketFiltersSerializer(serializers.Serializer):
@@ -288,6 +296,11 @@ class MetaView(WebAPIView):
             "error_statuses": _options(ErrorGroup.STATUS_CHOICES),
             "error_severities": _options(ErrorGroup.SEVERITY_CHOICES),
             "notification_kinds": _options(Notification.Kind.choices),
+            "lead_statuses": _options(Lead.Status.choices),
+            "survey_types": _options(Survey.SurveyType.choices),
+            "survey_statuses": _options(Survey.Status.choices),
+            "rule_triggers": _options(AutoTicketRule.TriggerType.choices),
+            "rule_actions": _options(AutoTicketRule.ActionType.choices),
         }).data)
 
 

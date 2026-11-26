@@ -2,7 +2,8 @@ from django.urls import path, re_path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.renderers import JSONRenderer
 
-from apps.webapi import error_groups, home, inbox, products, profile, reports, session, team, tickets, todos
+from apps.webapi import (automation, costing, error_groups, feedback, home, inbox, leads, products, profile, reports,
+                         session, team, tickets, todos)
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
 
@@ -64,6 +65,26 @@ urlpatterns = [
     path("v1/todos/clear-done/", todos.TodoClearDoneView.as_view()),
     path("v1/reports/", reports.ReportListView.as_view()),
     path("v1/reports/<slug:key>/", reports.ReportView.as_view()),
+    path("v1/leads/", leads.LeadListView.as_view()),
+    path("v1/leads/website/", leads.SubmissionListView.as_view()),
+    path("v1/leads/rotate/", leads.WebhookRotateView.as_view()),
+    path("v1/leads/<int:pk>/", leads.LeadDetailView.as_view()),
+    path("v1/leads/<int:pk>/log/", leads.LeadLogView.as_view()),
+    path("v1/leads/<int:pk>/status/", leads.LeadStatusView.as_view()),
+    path("v1/leads/<int:pk>/convert/", leads.LeadConvertView.as_view()),
+    path("v1/leads/<int:pk>/promote/", leads.LeadPromoteView.as_view()),
+    path("v1/feedback/", feedback.SurveyListView.as_view()),
+    path("v1/feedback/cs-hub/", feedback.HubView.as_view()),
+    path("v1/feedback/<int:pk>/", feedback.SurveyDetailView.as_view()),
+    path("v1/feedback/<int:pk>/status/", feedback.SurveyStatusView.as_view()),
+    path("v1/automation/rules/", automation.RuleListView.as_view()),
+    path("v1/automation/rules/<int:pk>/", automation.RuleDetailView.as_view()),
+    path("v1/automation/rules/<int:pk>/toggle/", automation.RuleToggleView.as_view()),
+    path("v1/costing/", costing.EstimateListView.as_view()),
+    path("v1/costing/calc/", costing.EstimateCalcView.as_view()),
+    path("v1/costing/<int:pk>/", costing.EstimateDetailView.as_view()),
+    path("v1/costing/<int:pk>/duplicate/", costing.EstimateDuplicateView.as_view()),
+    path("v1/costing/<int:pk>/quote/", costing.EstimateQuoteView.as_view()),
     path("v1/schema/", SchemaView.as_view()),
     re_path(r"^.*$", not_found),  # must stay last
 ]

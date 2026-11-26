@@ -10,6 +10,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.95.0] "Erne" — 2026-11-26 · leads, surveys, rules and costing for the new web app, and safety fixes
+
+> In short: The new web app can now handle leads, surveys, automation rules and cost estimates, and surveys and rules are limited to the projects each person can open.
+
+### New
+
+- **The new web app has four more areas to build on.** It can manage leads, surveys, automation rules and cost estimates. Leads and cost estimates are for owners and admins.
+
+### Better
+
+- **Rules that cover every project are now for owners and admins.** Other people choose one of their projects when they make a rule.
+
+### Fixed
+
+- **A very long rule time window no longer stops automatic tickets.** One such rule stopped the checks for every rule, so windows are now limited to one year.
+- **A very large number in a cost estimate no longer breaks the estimates list.** Numbers far outside real prices count as zero, and day counts must be whole numbers.
+- **Sorting surveys by responses works.** The page showed an error before.
+- **Surveys only accept scores on their own scale.** A one to five survey could receive a ten and change its average.
+
+### Security
+
+- **Surveys and rules now follow project access.** People could open, change and delete surveys and rules for projects they had no access to.
+
 ## [1.94.0] "Darter" — 2026-11-26 · team, profile, to-dos and reports for the new web app, and safety fixes
 
 > In short: The new web app can now handle team, profile, to-dos and reports, and the owner's account is protected from being changed by admins.
