@@ -1,6 +1,5 @@
 from django.contrib import messages
 from apps.core.pagination import paginate
-from django.db.models import Avg, Count
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -8,41 +7,20 @@ from django.views import View
 
 from apps.core.mixins import CompanyMemberRequiredMixin
 from apps.dashboards.service import log_activity
+from apps.feedback import service
 from apps.feedback.forms import SurveyCreateForm, SurveyResponseForm
 from apps.feedback.models import SentimentRecord, Survey, SurveyResponse
-from apps.products.access import accessible_products
-from apps.products.models import Product
-
-
-SURVEY_SORT_MAP = {
-    "created": "created_at",
-    "-created": "-created_at",
-    "name": "name",
-    "-name": "-name",
-    "responses": "response_count",
-    "-responses": "-response_count",
-}
+from apps.products.access import accessible_surveys
 
 
 class SurveyListView(CompanyMemberRequiredMixin, View):
     def get(self, request):
-        qs = Survey.objects.filter(company=request.company).select_related("product", "created_by")
-
+        qs = accessible_surveys(request.user, request.company).select_related("product", "created_by")
         status = request.GET.get("status")
-        if status:
-            qs = qs.filter(status=status)
-
         survey_type = request.GET.get("type")
-        if survey_type:
-            qs = qs.filter(survey_type=survey_type)
-
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(name__icontains=search)
-
         sort = request.GET.get("sort", "-created")
-        order = SURVEY_SORT_MAP.get(sort, "-created_at")
-        qs = qs.order_by(order)
+        qs = service.sort_surveys(request, service.filter_surveys(request, qs))
 
         page = paginate(request, qs)
 
@@ -62,101 +40,46 @@ class SurveyListView(CompanyMemberRequiredMixin, View):
 
 class SurveyCreateView(CompanyMemberRequiredMixin, View):
     def get(self, request):
-        form = SurveyCreateForm(company=request.company)
+        form = SurveyCreateForm(company=request.company, user=request.user)
         return render(request, "feedback/survey_form.html", {"form": form, "editing": False})
 
     def post(self, request):
-        form = SurveyCreateForm(request.POST, company=request.company)
+        form = SurveyCreateForm(request.POST, company=request.company, user=request.user)
         if form.is_valid():
-            survey = form.save(commit=False)
-            survey.company = request.company
-            survey.created_by = request.user
-            survey.save()
-            log_activity(
-                request.company, "survey_created",
-                f"Survey '{survey.name}' created",
-                actor=request.user,
-                target_content_type="survey",
-                target_object_id=survey.pk,
-                metadata={"product_id": survey.product_id},
-            )
+            survey = service.create_survey(form, request.company, request.user)
             messages.success(request, f"Survey '{survey.name}' created.")
             return redirect("feedback:survey_detail", pk=survey.pk)
         return render(request, "feedback/survey_form.html", {"form": form, "editing": False})
 
 
+def _survey(request, pk):
+    return get_object_or_404(
+        accessible_surveys(request.user, request.company).select_related("product", "created_by"), pk=pk)
+
+
 class SurveyDetailView(CompanyMemberRequiredMixin, View):
     def get(self, request, pk):
-        survey = get_object_or_404(
-            Survey.objects.select_related("product", "created_by"),
-            pk=pk,
-            company=request.company,
-        )
-        responses = survey.responses.all()[:50]
-        avg_score = survey.compute_avg_score()
-        nps_score = survey.compute_nps()
-        response_count = survey.response_count
-
-        response_distribution = {}
-        for s in survey.score_range():
-            count = survey.responses.filter(score=s).count()
-            response_distribution[s] = count
-
+        survey = _survey(request, pk)
+        context = {"survey": survey, **service.results(survey)}
         if request.headers.get("HX-Request") == "true":
-            return render(request, "feedback/partials/_survey_detail_content.html", {
-                "survey": survey,
-                "responses": responses,
-                "avg_score": avg_score,
-                "nps_score": nps_score,
-                "response_count": response_count,
-                "response_distribution": response_distribution,
-            })
-
-        return render(request, "feedback/survey_detail.html", {
-            "survey": survey,
-            "responses": responses,
-            "avg_score": avg_score,
-            "nps_score": nps_score,
-            "response_count": response_count,
-            "response_distribution": response_distribution,
-        })
+            return render(request, "feedback/partials/_survey_detail_content.html", context)
+        return render(request, "feedback/survey_detail.html", context)
 
 
 class SurveyToggleView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
-        survey = get_object_or_404(Survey, pk=pk, company=request.company)
-        if survey.status == "draft":
-            survey.status = "active"
-        elif survey.status == "active":
-            survey.status = "closed"
-        else:
-            survey.status = "draft"
-        survey.save(update_fields=["status", "updated_at"])
-        log_activity(
-            request.company, "survey_toggled",
-            f"Survey '{survey.name}' status changed",
-            description=survey.get_status_display(),
-            actor=request.user,
-            target_content_type="survey",
-            target_object_id=survey.pk,
-            metadata={"product_id": survey.product_id, "status": survey.status},
-        )
+        survey = _survey(request, pk)
+        following = {"draft": "active", "active": "closed"}
+        service.set_status(survey, following.get(survey.status, "draft"), request.user)
         messages.success(request, f"Survey status changed to '{survey.get_status_display()}'.")
         return redirect("feedback:survey_detail", pk=survey.pk)
 
 
 class SurveyDeleteView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
-        survey = get_object_or_404(Survey, pk=pk, company=request.company)
+        survey = _survey(request, pk)
         name = survey.name
-        survey.delete()
-        log_activity(
-            request.company, "survey_deleted",
-            f"Survey '{name}' deleted",
-            actor=request.user,
-            target_content_type="survey",
-            target_object_id=pk,
-        )
+        service.delete_survey(survey, request.user)
         messages.success(request, f"Survey '{name}' deleted.")
         return redirect("feedback:survey_list")
 
@@ -178,6 +101,9 @@ class PublicSurveyView(View):
     def post(self, request, pk):
         survey = get_object_or_404(Survey, pk=pk, status="active")
         form = SurveyResponseForm(request.POST)
+        if form.is_valid() and form.cleaned_data["score"] not in survey.score_range():
+            # The form allows 0-10; a 1-5 survey must not take a 10 and bend its average.
+            form.add_error("score", "Choose one of the scores shown.")
 
         if form.is_valid():
             response = SurveyResponse.objects.create(
@@ -210,34 +136,15 @@ class PublicSurveyView(View):
 class CustomerSuccessHubView(CompanyMemberRequiredMixin, View):
     def get(self, request):
         company = request.company
-        products = accessible_products(request.user, company)
+        totals = service.hub_totals(request.user, company)
+        products, surveys, product_stats = totals["products"], totals["surveys"], totals["product_stats"]
+        total_responses, avg_all = totals["total_responses"], totals["avg_all"]
 
         sentiment_records = SentimentRecord.objects.filter(
             company=company, product__in=products
         ).select_related("product").order_by("-recorded_at")
-
-        surveys = Survey.objects.filter(company=company, product__in=products).select_related("product")
         active_surveys = surveys.filter(status="active")
         closed_surveys = surveys.filter(status="closed")
-
-        visible_responses = SurveyResponse.objects.filter(company=company, survey__product__in=products)
-        total_responses = visible_responses.count()
-        avg_all = visible_responses.aggregate(avg=Avg("score"))["avg"]
-
-        product_stats = []
-        for product in products:
-            product_surveys = surveys.filter(product=product)
-            product_responses = SurveyResponse.objects.filter(
-                survey__product=product
-            )
-            resp_count = product_responses.count()
-            avg = product_responses.aggregate(avg=Avg("score"))["avg"]
-            product_stats.append({
-                "product": product,
-                "survey_count": product_surveys.count(),
-                "response_count": resp_count,
-                "avg_score": round(avg, 1) if avg else None,
-            })
 
         sentiment_by_product = {}
         for product in products:
@@ -255,7 +162,7 @@ class CustomerSuccessHubView(CompanyMemberRequiredMixin, View):
                 "active_surveys": active_surveys,
                 "sentiment_by_product": sentiment_by_product,
                 "total_responses": total_responses,
-                "avg_all": round(avg_all, 1) if avg_all else None,
+                "avg_all": avg_all,
             })
 
         return render(request, "feedback/cs_hub.html", {
@@ -266,5 +173,5 @@ class CustomerSuccessHubView(CompanyMemberRequiredMixin, View):
             "sentiment_records": sentiment_records,
             "sentiment_by_product": sentiment_by_product,
             "total_responses": total_responses,
-            "avg_all": round(avg_all, 1) if avg_all else None,
+            "avg_all": avg_all,
         })

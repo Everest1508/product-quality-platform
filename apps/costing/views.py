@@ -35,11 +35,6 @@ def read_inputs(post):
     return i
 
 
-def compute(company, inputs):
-    hpm, hpd = service.office_hours(company)
-    return service.compute({**inputs, "hours_per_month": hpm, "hours_per_day": hpd})
-
-
 class CostingAccessMixin(CompanyAdminRequiredMixin):
     """Owners and admins only. The salaries typed here are never shown to anyone else."""
 
@@ -50,27 +45,13 @@ class CostingAccessMixin(CompanyAdminRequiredMixin):
             raise Http404
 
 
-def _figures(company, estimates):
-    """One row per estimate: our cost, the quoted price, what we actually got and the gap."""
-    out = []
-    for e in estimates:
-        r = compute(company, e.inputs())
-        out.append({
-            "e": e, "cost": r["total"], "price": r["quoted"], "profit": r["quoted_profit"],
-            "margin": r["quoted_margin"], "has_actual": r["has_actual"],
-            "actual": r.get("actual"), "diff": r.get("actual_minus_quoted"),
-            "search": f"{e.name} {e.client_name}".lower(),
-        })
-    return out
-
-
 class EstimateListView(CostingAccessMixin, View):
     """The saved estimates. The report blocks (totals, by client, by month, CSV) were removed."""
 
     def get(self, request):
         every = Estimate.objects.filter(company=request.company)
         return render(request, "costing/list.html", {
-            "rows": _figures(request.company, every), "has_any": every.exists(),
+            "rows": service.figures(request.company, every), "has_any": every.exists(),
         })
 
 
@@ -83,8 +64,11 @@ class EstimateFormView(CostingAccessMixin, View):
     def post(self, request, pk=None):
         e = self.estimate_or_404(pk) if pk else Estimate(company=request.company, created_by=request.user)
         data = read_inputs(request.POST)
+        problems = list(service.day_problems(data).values())
         if not data["name"]:
-            messages.error(request, "Give the estimate a project name.")
+            problems.insert(0, "Give the estimate a project name.")
+        if problems:
+            messages.error(request, " ".join(problems))
             return self.page(request, e if pk else None, data)
         for f in INPUT_FIELDS:
             setattr(e, f, data[f])
@@ -94,7 +78,7 @@ class EstimateFormView(CostingAccessMixin, View):
 
     def page(self, request, e, data):
         return render(request, "costing/form.html", {
-            "e": e, "d": data, "r": compute(request.company, data),
+            "e": e, "d": data, "r": service.for_company(request.company, data),
             "people_json": json.dumps(data["people"]), "others_json": json.dumps(data["others"]),
         })
 
@@ -105,14 +89,14 @@ class EstimateDetailView(CostingAccessMixin, View):
     def get(self, request, pk):
         e = self.estimate_or_404(pk)
         d = e.inputs()
-        return render(request, "costing/detail.html", {"e": e, "d": d, "r": compute(request.company, d)})
+        return render(request, "costing/detail.html", {"e": e, "d": d, "r": service.for_company(request.company, d)})
 
 
 class EstimateCalcView(CostingAccessMixin, View):
     """The live result panel: htmx posts the form here on every change, nothing is saved."""
 
     def post(self, request):
-        return render(request, "costing/_result.html", {"r": compute(request.company, read_inputs(request.POST)), "oob": True})
+        return render(request, "costing/_result.html", {"r": service.for_company(request.company, read_inputs(request.POST)), "oob": True})
 
 
 class EstimateDeleteView(CostingAccessMixin, View):
@@ -127,10 +111,7 @@ class EstimateDeleteView(CostingAccessMixin, View):
 class EstimateDuplicateView(CostingAccessMixin, View):
     def post(self, request, pk):
         e = self.estimate_or_404(pk)
-        e.pk, e.id = None, None
-        e.name = f"{e.name} (copy)"[:200]
-        e.created_by = request.user
-        e.save()
+        e = service.duplicate(e, request.user)
         messages.success(request, "Estimate duplicated.")
         return redirect("costing:estimate_edit", pk=e.pk)
 
@@ -140,5 +121,5 @@ class EstimateQuoteView(CostingAccessMixin, View):
 
     def get(self, request, pk):
         e = self.estimate_or_404(pk)
-        lines, price = service.quote_lines(compute(request.company, e.inputs()))
+        lines, price = service.quote_lines(service.for_company(request.company, e.inputs()))
         return render(request, "costing/quote.html", {"e": e, "lines": lines, "price": price})

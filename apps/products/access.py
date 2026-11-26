@@ -61,6 +61,24 @@ def accessible_tickets(user, company):
     )
 
 
+def accessible_surveys(user, company):
+    from apps.feedback.models import Survey
+
+    return Survey.objects.filter(company=company, product__in=accessible_products(user, company))
+
+
+def accessible_rules(user, company):
+    """Rules for the products the user can open. A rule with no product acts on every product,
+    so only owners and admins can open it."""
+    from apps.automation.models import AutoTicketRule
+
+    rules = AutoTicketRule.objects.filter(company=company)
+    if Membership.objects.filter(user=user, company=company,
+                                 role__in=(Membership.Role.OWNER, Membership.Role.ADMIN)).exists():
+        return rules
+    return rules.filter(product__in=accessible_products(user, company))
+
+
 def require_ticket_access(request, ticket):
     """Raise Http404 if the ticket belongs to a product the user can't access."""
     if ticket.product_id and not user_has_product_access(

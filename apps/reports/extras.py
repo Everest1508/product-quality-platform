@@ -12,7 +12,7 @@ from apps.accounts.models import Membership
 from apps.attendance import service as att
 from apps.attendance.models import AttendanceRecord
 from apps.costing.models import Estimate
-from apps.costing.views import compute as quote_compute
+from apps.costing.service import for_company as quote_compute
 from apps.dashboards.models import ActivityLog
 from apps.ingestion.models import ErrorGroup
 from apps.leads.models import Lead

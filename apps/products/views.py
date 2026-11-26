@@ -13,6 +13,7 @@ from django.views import View
 from apps.core.context_processors import _attach_product_counts
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
 from apps.dashboards.service import log_activity
+from apps.feedback import service as feedback_service
 from apps.errors import queries as error_queries
 from apps.products import queries
 from apps.products.access import accessible_products, require_product_access
@@ -648,8 +649,7 @@ class ProductSurveyListView(CompanyMemberRequiredMixin, View):
             qs = qs.filter(name__icontains=search)
 
         sort = request.GET.get("sort", "-created")
-        sort_map = {"created": "created_at", "-created": "-created_at", "name": "name", "-name": "-name", "responses": "response_count", "-responses": "-response_count"}
-        qs = qs.order_by(sort_map.get(sort, "-created_at"))
+        qs = feedback_service.sort_surveys(request, qs)
 
         page = paginate(request, qs)
 
@@ -668,14 +668,14 @@ class ProductSurveyCreateView(CompanyMemberRequiredMixin, View):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.feedback.forms import SurveyCreateForm
-        form = SurveyCreateForm(company=request.company, initial={"product": product.pk})
+        form = SurveyCreateForm(company=request.company, user=request.user, initial={"product": product.pk})
         return render(request, "products/product_survey_form.html", {"form": form, "product": product})
 
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.feedback.forms import SurveyCreateForm
-        form = SurveyCreateForm(request.POST, company=request.company)
+        form = SurveyCreateForm(request.POST, company=request.company, user=request.user)
         if form.is_valid():
             survey = form.save(commit=False)
             survey.company = request.company
@@ -730,14 +730,14 @@ class ProductRuleCreateView(CompanyMemberRequiredMixin, View):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.automation.forms import AutoTicketRuleForm
-        form = AutoTicketRuleForm(company=request.company, initial={"product": product.pk})
+        form = AutoTicketRuleForm(company=request.company, user=request.user, initial={"product": product.pk})
         return render(request, "products/product_rule_form.html", {"form": form, "product": product})
 
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.automation.forms import AutoTicketRuleForm
-        form = AutoTicketRuleForm(request.POST, company=request.company)
+        form = AutoTicketRuleForm(request.POST, company=request.company, user=request.user)
         if form.is_valid():
             rule = form.save(commit=False)
             rule.company = request.company

@@ -8,7 +8,7 @@ from django.db.models import Count
 
 from apps.accounts.models import Membership
 from apps.costing.models import Estimate
-from apps.costing.views import compute as quote_compute
+from apps.costing.service import for_company as quote_compute
 from apps.expenses.models import Expense
 from apps.payroll.models import PayrollProfile, Payslip
 from apps.products.models import APIKey, PodMember, ProductAccess

@@ -1,6 +1,9 @@
 from django import forms
+from django.contrib.auth import get_user_model
 
-from apps.automation.models import AutoTicketRule
+from apps.accounts.models import Membership
+from apps.automation.models import MAX_WINDOW_MINUTES, AutoTicketRule
+from apps.products.access import accessible_products
 
 
 class AutoTicketRuleForm(forms.ModelForm):
@@ -24,14 +27,17 @@ class AutoTicketRuleForm(forms.ModelForm):
             "assign_to": forms.Select(attrs={"class": "form-input"}),
         }
 
-    def __init__(self, *args, company=None, **kwargs):
+    def __init__(self, *args, company, user, **kwargs):
         super().__init__(*args, **kwargs)
-        if company:
-            from apps.products.models import Product
-            from django.contrib.auth import get_user_model
-            User = get_user_model()
-            self.fields["product"].queryset = Product.objects.filter(company=company)
-            self.fields["assign_to"].queryset = User.objects.filter(memberships__company=company)
-        else:
-            self.fields["product"].queryset = AutoTicketRule._meta.get_field("product").remote_field.model.objects.none()
-            self.fields["assign_to"].queryset = AutoTicketRule._meta.get_field("assign_to").remote_field.model.objects.none()
+        self.fields["product"].queryset = accessible_products(user, company)
+        if not Membership.objects.filter(user=user, company=company, role__in=("owner", "admin")).exists():
+            # A rule with no product acts on every product.
+            self.fields["product"].required = True
+            self.fields["product"].error_messages["required"] = "Choose a product."
+        self.fields["assign_to"].queryset = get_user_model().objects.filter(memberships__company=company)
+
+    def clean_window_minutes(self):
+        minutes = self.cleaned_data["window_minutes"]
+        if not 1 <= minutes <= MAX_WINDOW_MINUTES:
+            raise forms.ValidationError(f"Use 1 to {MAX_WINDOW_MINUTES} minutes (one year).")
+        return minutes
