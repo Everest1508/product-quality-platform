@@ -1,6 +1,6 @@
 # CRM API plan (for a separate React frontend)
 
-Status: **sign-in (1.90.0), tickets (1.91.0 read, 1.92.0 changes) home, products, errors, search and notifications (1.93.0), and team, profile, to-dos and reports (1.94.0) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
+Status: **sign-in (1.90.0), tickets (1.91.0 read, 1.92.0 changes) home, products, errors, search and notifications (1.93.0), team, profile, to-dos and reports (1.94.0), and leads, surveys, automation rules and costing (1.95.0) are built in `apps/webapi/`; the rest is a plan.** This file is the contract we build the backend to. `API.md` documents the CardSnap
 mobile API that already exists; this one is about the team web app.
 
 ## Where we are
@@ -157,6 +157,29 @@ All need a company. `403 forbidden` means your role may not do it; the `message`
 - **Not built:** creating a company, the SDK guide text, the activity summary and audit log pages (the audit log is
   also a report), dashboards per product.
 
+## As built (leads, surveys, automation rules, costing)
+
+All need a company. `meta/` also has `lead_statuses`, `survey_types`, `survey_statuses`, `rule_triggers`,
+`rule_actions` (rule severities are `error_severities` plus blank for any). Money is decimal text.
+
+- **Leads, owners and admins.** `GET leads/` = `{columns: [{value, label, count, total}], leads}`; `POST leads/`
+  `{full_name, details, ...}` 201; `GET leads/<id>/` = `{lead, logs, log_kinds}`; `DELETE` 204.
+  `POST .../status/` `{status, reason, amount?}` (reason always; amount for `quote_sent` and `won`),
+  `.../log/` `{kind, title, text}` (answers the detail), `.../convert/` (won, once), `.../promote/` (form post to board).
+  `409 conflict` when the lead's state does not allow it. `GET leads/website/` is the paged list of every lead and
+  form post with the secret `webhook_url`; `POST leads/rotate/` replaces it. Opening the board or that list marks
+  new-lead notifications read. There is no lead edit (the website has none).
+- **Surveys** (products you can open; others are 404). `GET/POST feedback/` (`q`, `status`, `type`, `sort`, paged),
+  `GET/DELETE feedback/<id>/` (`average`, `nps`, `distribution`, newest 50 `responses`),
+  `POST feedback/<id>/status/` `{status}` (**not** `toggle/`), `GET feedback/cs-hub/`. `public_url` is the website's
+  answer page (active surveys only); **there is no public JSON answer endpoint**. No survey edit.
+- **Rules** (products you can open). `GET/POST automation/rules/` (`q`, `trigger`, `active`, `sort`, paged, with
+  `recent_logs`), `GET/PATCH/DELETE automation/rules/<id>/`, `POST .../toggle/` `{is_active}` (**sets**).
+  `product: null` (every product) is for owners and admins only. `window_minutes` 1 to 525600.
+- **Costing, owners and admins.** `GET/POST costing/`, `GET/PATCH/DELETE costing/<id>/` = `{id, inputs, result}`,
+  `POST costing/calc/` (result only, nothing saved), `POST costing/<id>/duplicate/`, `GET costing/<id>/quote/`
+  (the only client-safe view). Inputs outside 0.01 to 10,000,000,000 count as 0; day counts are whole, 0 to 36500.
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
@@ -226,10 +249,10 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 | Endpoint | From |
 |---|---|
 | *exists* `GET /errors/`, `GET/DELETE /errors/<id>/`, `GET .../occurrences/`, `POST /errors/<id>/status\|ignore\|resolve\|convert-to-ticket/` (still to build: `POST /errors/`) | `errors/...`, `products/<id>/errors/...` |
-| `GET/POST /automation/rules/`, `PATCH/DELETE /automation/rules/<id>/`, `POST .../toggle/` | `automation/...` |
-| `GET/POST /feedback/`, `GET/DELETE /feedback/<id>/`, `POST /feedback/<id>/toggle/`, `GET /feedback/cs-hub/` | `feedback/...` |
-| Public: `POST /feedback/respond/<id>/` (stays unauthenticated, rate limited) | `feedback/respond/<id>/` |
-| `GET/POST /leads/`, `GET/PATCH/DELETE /leads/<id>/`, `POST /leads/<id>/log\|status\|convert\|promote/`, `GET /leads/website/`, `POST /leads/rotate/` | `leads/...` |
+| *exists* `GET/POST /automation/rules/`, `GET/PATCH/DELETE /automation/rules/<id>/`, `POST .../toggle/` | `automation/...` |
+| *exists* `GET/POST /feedback/`, `GET/DELETE /feedback/<id>/`, `POST /feedback/<id>/status/`, `GET /feedback/cs-hub/` | `feedback/...` |
+| *not built* public `POST /feedback/respond/<id>/` (the website page `public_url` is used) | `feedback/respond/<id>/` |
+| *exists* `GET/POST /leads/`, `GET/DELETE /leads/<id>/`, `POST /leads/<id>/log\|status\|convert\|promote/`, `GET /leads/website/`, `POST /leads/rotate/` | `leads/...` |
 
 ### People and time (`attendance`, `leave`, `dsr`, `payroll`, `expenses`)
 | Endpoint | From |
@@ -246,7 +269,7 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 ### Costing, notifications, presence, settings
 | Endpoint | From |
 |---|---|
-| `GET/POST /costing/`, `GET/PATCH/DELETE /costing/<id>/`, `POST .../duplicate/`, `POST /costing/calc/`, `GET .../quote/` | `costing/...` |
+| *exists* `GET/POST /costing/`, `GET/PATCH/DELETE /costing/<id>/`, `POST .../duplicate/`, `POST /costing/calc/`, `GET .../quote/` | `costing/...` |
 | *exists* `GET /notifications/`, `POST /notifications/<id>/read/`, `POST /notifications/read-all/` (still to build: `POST /notifications/push/subscribe\|unsubscribe/`) | `notifications/...` |
 | `POST /presence/beat/` (polling fallback) | `presence/beat/` |
 | `GET/PUT /settings/email/` (owners and admins; the key is write-only) | `settings/email/` |
