@@ -2,8 +2,8 @@ from django.urls import path, re_path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.renderers import JSONRenderer
 
-from apps.webapi import (attendance, automation, costing, dsr, error_groups, expenses, feedback, home, inbox, leads, leave,
-                         payroll, products, profile, reports, session, team, tickets, todos)
+from apps.webapi import (attendance, automation, cardsnap, costing, dsr, error_groups, expenses, feedback, home, inbox, leads,
+                         leave, mail, payroll, products, profile, reports, servers, session, team, tickets, todos)
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
 
@@ -131,6 +131,19 @@ urlpatterns = [
     path("v1/payroll/holidays/", payroll.HolidayListView.as_view()),
     path("v1/payroll/holidays/<int:pk>/", payroll.HolidayView.as_view()),
     path("v1/payroll/profiles/", payroll.SalaryListView.as_view()),
+    path("v1/app-users/", cardsnap.UserListView.as_view()),
+    path("v1/app-users/export/", cardsnap.UserExportView.as_view()),
+    path("v1/app-users/cards/", cardsnap.CardListView.as_view()),
+    path("v1/app-users/cards/export/", cardsnap.CardExportView.as_view()),
+    path("v1/app-users/cards/<uuid:pk>/", cardsnap.CardView.as_view()),
+    path("v1/app-users/scan-quality/", cardsnap.ScanQualityView.as_view()),
+    path("v1/app-users/scan-quality/export/", cardsnap.ScanQualityExportView.as_view()),
+    path("v1/app-users/<uuid:pk>/", cardsnap.UserView.as_view()),
+    path("v1/app-users/<uuid:pk>/<slug:action>/", cardsnap.UserActionView.as_view()),
+    path("v1/settings/email/", mail.EmailSettingsView.as_view()),
+    path("v1/settings/email/test/", mail.EmailTestView.as_view()),
+    path("v1/servers/", servers.ServerListView.as_view()),
+    path("v1/servers/<int:pk>/", servers.ServerView.as_view()),
     path("v1/schema/", SchemaView.as_view()),
     re_path(r"^.*$", not_found),  # must stay last
 ]

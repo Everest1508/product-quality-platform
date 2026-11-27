@@ -10,6 +10,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.98.0] "Hammerkop" — 2026-11-27 · tighter access to app users and email settings
+
+> In short: App users, their cards and email settings are now only for the main company's admins, and the new web app can manage them along with servers.
+
+### New
+
+- **The new web app has app users, saved cards, scan quality, email settings and servers to build on.** Opening saved cards is recorded there too, just like on the website.
+
+### Better
+
+- **Server details that are too long are now refused with a clear message.** Nothing is saved until they fit.
+
+### Fixed
+
+- **A deleted app user can no longer be brought back.** Revoking and then restoring them made the account active again.
+
+### Security
+
+- **App users, saved cards, scan quality and email settings are limited to the main company.** Only its owners and admins can open them. Whoever runs the server chooses the main company.
+- **Changing the email service address now needs the key again.** The saved key is never sent to a new address.
+
 ## [1.97.0] "Goshawk" — 2026-11-27 · attendance and payroll for the new web app, and pay fixes
 
 > In short: The new web app can now handle attendance and payroll, and deleting a payslip no longer loses the expenses it was repaying.

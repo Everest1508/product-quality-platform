@@ -8,6 +8,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts import throttle
+from apps.appauth.access import is_platform_admin
 from apps.webapi.errors import ApiError, exception_handler
 
 
@@ -90,9 +91,26 @@ class IsCompanyAdmin(BasePermission):
         return True
 
 
+class IsPlatformAdmin(BasePermission):
+    def has_permission(self, request, view):
+        if not is_platform_admin(request.user, request.company, request.company_role):
+            raise ApiError("forbidden", "Only admins of the main company can do this.", 403)
+        return True
+
+
 class CompanyAPIView(WebAPIView):
     permission_classes = [IsAuthenticated, HasCompany]
 
 
 class CompanyAdminAPIView(WebAPIView):
     permission_classes = [IsAuthenticated, HasCompany, IsCompanyAdmin]
+
+
+class PlatformAdminAPIView(WebAPIView):
+    """What belongs to the whole install, not one company: CardSnap data and email settings. Never cached."""
+    permission_classes = [IsAuthenticated, HasCompany, IsPlatformAdmin]
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "no-store"
+        return response
