@@ -12,9 +12,9 @@ from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.views import View
 
+from apps.appauth.access import PlatformAdminRequiredMixin
 from apps.appauth.models import AppCard, AppCardAccessLog, AppUser
 from apps.appauth.web import _is_date, _safe_cell
-from apps.core.mixins import CompanyAdminRequiredMixin
 from apps.core.pagination import DEFAULT_PAGE_SIZE, PAGE_SIZES
 
 FILTERS = ("user", "exhibition", "from", "to", "multi")
@@ -102,7 +102,58 @@ def _stats():
     return {**live, "users_on": AppUser.objects.filter(cloud_backup_enabled=True).exclude(status="deleted").count()}
 
 
-class CardsView(CompanyAdminRequiredMixin, View):
+def users_with_cards(q):
+    """People with backed-up cards, latest backup first, with their card count `n` and `last` change."""
+    live = Q(cards__deletion_requested_at__isnull=True)
+    users = (AppUser.objects.annotate(n=Count("cards", filter=live), last=Max("cards__updated_at", filter=live))
+             .filter(n__gt=0).order_by("-last"))
+    return users.filter(Q(email__icontains=q) | Q(name__icontains=q)) if q else users
+
+
+def audit_users_view(request, q):
+    _audit(request, "search" if q else "list", None, f"users q={q}" if q else "users")
+
+
+def audit_cards_view(request, owner, q):
+    _audit(request, "search" if q else "list", owner,
+           urlencode({k: v for k, v in request.GET.items() if k in (*FILTERS, "q") and v}))
+
+
+def choices():
+    """(owners, exhibitions) for the filter bar, as (value, label) pairs."""
+    owners = (AppUser.objects.annotate(n=Count("cards", filter=Q(cards__deletion_requested_at__isnull=True)))
+              .filter(n__gt=0).order_by(Lower("email")).only("id", "email", "name")[:MAX_CHOICES])
+    exhibitions = (AppCard.objects.live().exclude(exhibition_name="").order_by("exhibition_name")
+                   .values_list("exhibition_name", flat=True).distinct()[:MAX_CHOICES])
+    return ([(str(u.pk), f"{_label(u)} · {u.email}" if u.name else u.email) for u in owners],
+            [(e, e) for e in exhibitions])
+
+
+def export_cards(request):
+    """CSV of the current filtered list. Logged like any other look at the cards."""
+    qs, owner, *_ = _cards(request)
+    resp = HttpResponse(content_type="text/csv")
+    resp["Content-Disposition"] = 'attachment; filename="backed-up-cards.csv"'
+    w = csv.writer(resp)
+    w.writerow(["name", "company", "title", "phones", "emails", "owner_email"])
+    rows = 0
+    for c in qs.only("name", "company", "designation", "phones", "emails", "user__email").iterator():
+        w.writerow([_safe_cell(x) for x in (c.name, c.company, c.designation, "; ".join(c.phones), "; ".join(c.emails),
+                                            c.user.email if c.user else "")])
+        rows += 1
+    _audit(request, "export", owner, f"{rows} rows " + urlencode({k: v for k, v in request.GET.items() if k in (*FILTERS, "q") and v}))
+    return resp
+
+
+def card_for_view(request, pk):
+    """(card, how many other live cards the owner has), logged. 404 for a card waiting to be erased."""
+    card = get_object_or_404(AppCard.objects.live().select_related("user"), pk=pk)
+    _audit(request, "detail", card.user, f"card={card.pk}")
+    others = AppCard.objects.live().filter(user=card.user).exclude(pk=card.pk).count() if card.user else 0
+    return card, others
+
+
+class CardsView(PlatformAdminRequiredMixin, View):
     """Backed-up cards, by person (default) or all together."""
 
     def get(self, request):
@@ -111,20 +162,13 @@ class CardsView(CompanyAdminRequiredMixin, View):
         ctx = {"f": g, "stats": _stats()}
         by_user = not any(g.get(k) for k in FILTERS) and g.get("view") != "cards"
         if by_user:
-            live = Q(cards__deletion_requested_at__isnull=True)
-            users = (AppUser.objects.annotate(n=Count("cards", filter=live), last=Max("cards__updated_at", filter=live))
-                     .filter(n__gt=0).order_by("-last"))
-            if q:
-                users = users.filter(Q(email__icontains=q) | Q(name__icontains=q))
-            _audit(request, "search" if q else "list", None, f"users q={q}" if q else "users")
+            users = users_with_cards(q)
+            audit_users_view(request, q)
             return render(request, "appauth/cards.html", {**ctx, "by_user": True, "page": _page(request, users)})
 
         qs, owner, exhibition, q, sort = _cards(request)
-        _audit(request, "search" if q else "list", owner, urlencode({k: v for k, v in g.items() if k in (*FILTERS, "q") and v}))
-        owners = (AppUser.objects.annotate(n=Count("cards", filter=Q(cards__deletion_requested_at__isnull=True)))
-                  .filter(n__gt=0).order_by(Lower("email")).only("id", "email", "name")[:MAX_CHOICES])
-        exhibitions = (AppCard.objects.live().exclude(exhibition_name="").order_by("exhibition_name")
-                       .values_list("exhibition_name", flat=True).distinct()[:MAX_CHOICES])
+        audit_cards_view(request, owner, q)
+        owner_choices, exhibition_choices = choices()
         nxt = lambda col: ("-" + col if sort == col else col) if col != "updated" else ("updated" if sort == "-updated" else "-updated")  # noqa: E731
         keep = g.copy()
         for k in ("page", "sort"):
@@ -132,33 +176,17 @@ class CardsView(CompanyAdminRequiredMixin, View):
         return render(request, "appauth/cards.html", {
             **ctx, "owner": owner, "page": _page(request, qs), "chips": _chips(request, owner, exhibition), "sort": sort,
             "next": {c: nxt(c) for c in ("updated", "name", "company", "owner")},
-            "owner_choices": [(str(u.pk), f"{_label(u)} · {u.email}" if u.name else u.email) for u in owners],
-            "exhibition_choices": [(e, e) for e in exhibitions], "qs": keep.urlencode(),
+            "owner_choices": owner_choices, "exhibition_choices": exhibition_choices, "qs": keep.urlencode(),
             "export_qs": urlencode({k: v for k, v in g.items() if k in (*FILTERS, "q", "sort") and v}),
         })
 
 
-class CardsExportView(CompanyAdminRequiredMixin, View):
-    """CSV of the current filtered list. Logged like any other look at the cards."""
-
+class CardsExportView(PlatformAdminRequiredMixin, View):
     def get(self, request):
-        qs, owner, *_ = _cards(request)
-        resp = HttpResponse(content_type="text/csv")
-        resp["Content-Disposition"] = 'attachment; filename="backed-up-cards.csv"'
-        w = csv.writer(resp)
-        w.writerow(["name", "company", "title", "phones", "emails", "owner_email"])
-        rows = 0
-        for c in qs.only("name", "company", "designation", "phones", "emails", "user__email").iterator():
-            w.writerow([_safe_cell(x) for x in (c.name, c.company, c.designation, "; ".join(c.phones), "; ".join(c.emails),
-                                                c.user.email if c.user else "")])
-            rows += 1
-        _audit(request, "export", owner, f"{rows} rows " + urlencode({k: v for k, v in request.GET.items() if k in (*FILTERS, "q") and v}))
-        return resp
+        return export_cards(request)
 
 
-class CardDetailView(CompanyAdminRequiredMixin, View):
+class CardDetailView(PlatformAdminRequiredMixin, View):
     def get(self, request, pk):
-        card = get_object_or_404(AppCard.objects.live().select_related("user"), pk=pk)
-        _audit(request, "detail", card.user, f"card={card.pk}")
-        others = AppCard.objects.live().filter(user=card.user).exclude(pk=card.pk).count() if card.user else 0
+        card, others = card_for_view(request, pk)
         return render(request, "appauth/card_detail.html", {"c": card, "others": others})

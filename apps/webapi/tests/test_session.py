@@ -67,6 +67,7 @@ class SessionTest(WebCase):
             "user": {"id": self.ann.pk, "name": "Ann Lee", "email": "ann@example.com"},
             "company": {"id": self.acme.pk, "name": "Acme", "role": "owner"},
             "companies": [{"id": self.acme.pk, "name": "Acme", "role": "owner"}, {"id": self.beta.pk, "name": "Beta", "role": "viewer"}],
+            "platform_admin": False,  # two companies and no PLATFORM_COMPANY_ID
         })
 
     def test_name_falls_back_to_username_and_staff_without_company_gets_null(self):

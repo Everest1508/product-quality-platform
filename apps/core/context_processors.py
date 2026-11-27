@@ -74,6 +74,9 @@ def workspace_context(request):
 
     company = getattr(request, "company", None)
     if company is not None:
+        from apps.appauth.access import is_platform_admin
+
+        ctx["platform_admin"] = is_platform_admin(request.user, company, request.company_role)
         try:
             from apps.ingestion.models import ErrorGroup
             from apps.products.access import accessible_products

@@ -12,6 +12,7 @@ from apps.accounts import signin, throttle
 from apps.accounts.access import NO_WORKSPACE_MESSAGE, pick_membership
 from apps.accounts.forms import LoginForm
 from apps.accounts.models import Membership
+from apps.appauth.access import is_platform_admin
 from apps.webapi.base import WebAPIView
 from apps.webapi.errors import ApiError
 
@@ -32,6 +33,8 @@ class SessionSerializer(serializers.Serializer):
     user = UserSerializer()
     company = CompanySerializer(allow_null=True, help_text="The active company; null for a staff user with no company.")
     companies = CompanySerializer(many=True)
+    platform_admin = serializers.BooleanField(
+        help_text="May open CardSnap users, cards, scan quality and email settings in the active company.")
 
 
 class LoginRequestSerializer(serializers.Serializer):
@@ -62,6 +65,7 @@ def session_payload(request, user):
         "user": {"id": user.pk, "name": user.get_full_name() or user.username, "email": user.email},
         "company": as_company(active) if active else None,
         "companies": [as_company(m) for m in memberships],
+        "platform_admin": bool(active) and is_platform_admin(user, active.company, active.role),
     }).data
 
 

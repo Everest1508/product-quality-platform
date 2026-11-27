@@ -284,6 +284,10 @@ WEBPUSH_VAPID_SUBJECT = os.environ.get("WEBPUSH_VAPID_SUBJECT", "mailto:admin@ex
 # Fernet key used to encrypt shared-server passwords (apps.serop.models.SeropSharedServer).
 # Generate one with:
 #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# The company whose owners and admins may open what belongs to the whole install: CardSnap users and cards, scan
+# quality and email settings. Unset: superusers, plus the owners and admins while there is only one company.
+PLATFORM_COMPANY_ID = os.environ.get("PLATFORM_COMPANY_ID", "").strip()
+
 SHARED_SERVER_ENCRYPTION_KEY = os.environ.get(
     "SHARED_SERVER_ENCRYPTION_KEY",
     "Wj9_TxFEXHDzzcaYIxY3dfCjyK2_9pZDesWRfpFIcWA=",
