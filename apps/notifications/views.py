@@ -6,7 +6,7 @@ from django.views import View
 
 from apps.core.mixins import CompanyMemberRequiredMixin
 from apps.notifications import service
-from apps.notifications.models import Notification, PushSubscription
+from apps.notifications.models import Notification
 
 
 def _mine(request):
@@ -72,27 +72,17 @@ class PushSubscribeView(CompanyMemberRequiredMixin, View):
             return HttpResponseBadRequest("Invalid subscription.")
         if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
             return HttpResponseBadRequest("Invalid endpoint.")
-        # update_or_create on the endpoint: a browser that signs in as someone
-        # else takes the subscription with it instead of notifying the old user.
-        PushSubscription.objects.update_or_create(
-            endpoint=endpoint,
-            defaults={
-                "user": request.user,
-                "p256dh": str(p256dh)[:255],
-                "auth": str(auth)[:255],
-                "user_agent": request.headers.get("User-Agent", "")[:255],
-            },
-        )
+        service.subscribe_push(request.user, endpoint, p256dh, auth, request.headers.get("User-Agent", ""))
         return JsonResponse({"ok": True})
 
 
 class PushUnsubscribeView(CompanyMemberRequiredMixin, View):
     def post(self, request):
         try:
-            endpoint = json.loads(request.body or b"{}").get("endpoint", "")
-        except ValueError:
+            endpoint = str(json.loads(request.body or b"{}").get("endpoint", ""))
+        except (ValueError, AttributeError):  # not JSON, or not an object
             return HttpResponseBadRequest("Invalid body.")
-        PushSubscription.objects.filter(user=request.user, endpoint=endpoint).delete()
+        service.unsubscribe_push(request.user, endpoint)
         return JsonResponse({"ok": True})
 
 

@@ -18,7 +18,6 @@ from apps.accounts import signin, team, throttle
 from apps.accounts.models import Company, ExternalAccessToken, ExternalAuthCode, Membership
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin, LoginRequiredMixin
 from apps.core.redirects import safe_next
-from apps.dashboards.service import log_activity
 
 User = get_user_model()
 
@@ -120,19 +119,8 @@ class CompanySetupView(LoginRequiredMixin, View):
     def post(self, request):
         form = CompanyCreateForm(request.POST)
         if form.is_valid():
-            company = form.save()
-            membership = Membership.objects.create(
-                user=request.user,
-                company=company,
-                role=Membership.Role.OWNER,
-            )
-            request.session[settings.ACTIVE_COMPANY_SESSION_KEY] = membership.company_id
-            log_activity(
-                company, "company_created",
-                f"Company '{company.name}' created",
-                description=f"{request.user.get_full_name() or request.user.username} set up the workspace",
-                actor=request.user,
-            )
+            company = team.create_company(form, request.user)
+            request.session[settings.ACTIVE_COMPANY_SESSION_KEY] = company.pk
             messages.success(request, f"Company '{company.name}' created.")
             return redirect("accounts:dashboard")
         return render(request, "accounts/company_setup.html", {"form": form})

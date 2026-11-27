@@ -226,8 +226,8 @@ class PresenceBeatTest(TestCase):
     def test_beat_survives_a_broken_channel_layer(self):
         from unittest import mock
 
-        with mock.patch("apps.presence.views.async_to_sync", side_effect=ConnectionError("redis down")):
-            with self.assertLogs("apps.presence.views", level="WARNING"):
+        with mock.patch("apps.presence.service.async_to_sync", side_effect=ConnectionError("redis down")):
+            with self.assertLogs("apps.presence.service", level="WARNING"):
                 res = self._beat(tab="abc123", path="/tickets/")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(PresenceSession.objects.filter(user=self.user).count(), 1)

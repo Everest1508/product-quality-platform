@@ -130,3 +130,12 @@ def wind_down_member(company, person, actor):
                 "currency": latest.currency, "is_on_payroll": False, "notes": "Removed from team",
             },
         )
+
+
+def create_company(form, user):
+    """First-run setup: the company from a valid CompanyCreateForm, with `user` as its owner."""
+    company = form.save()
+    Membership.objects.create(user=user, company=company, role=Membership.Role.OWNER)
+    log_activity(company, "company_created", f"Company '{company.name}' created",
+                 description=f"{user.get_full_name() or user.username} set up the workspace", actor=user)
+    return company

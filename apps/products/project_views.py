@@ -10,11 +10,10 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.text import slugify
 from django.views import View
 
+from apps.core.ids import row_id
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
-from apps.dashboards.service import log_activity
 from apps.products import lifecycle as lc
 from apps.products.access import accessible_products, product_users, require_product_access
 from apps.products.models import CrunchItem, Product
@@ -33,10 +32,6 @@ def _respond(request, ok, text, back):
     if _wants_json(request):
         return JsonResponse({"ok": ok, "message": text}, status=200 if ok else 400)
     return redirect(back)
-
-
-def _int_or_none(value):
-    return int(value) if str(value or "").isdigit() else None
 
 
 def _card(product, today):
@@ -73,25 +68,33 @@ def _journey(card, product):
     return nodes
 
 
+def board_cards(request):
+    """The cards of the projects the person can open, with the board's filters: q, lead (an id or none), late, crunch."""
+    products = (accessible_products(request.user, request.company)
+                .select_related("lead").prefetch_related("phase_plans", "crunch_items", "pod_members__user")
+                .order_by("name"))
+    today = timezone.localdate()
+    q = request.GET.get("q", "").strip()
+    lead = request.GET.get("lead", "")
+    if q:
+        products = products.filter(name__icontains=q)
+    if lead == "none":
+        products = products.filter(lead__isnull=True)
+    elif row_id(lead):
+        products = products.filter(lead_id=row_id(lead))
+    cards = [_card(p, today) for p in products]
+    if request.GET.get("late"):
+        cards = [c for c in cards if c["late_days"]]
+    if request.GET.get("crunch"):
+        cards = [c for c in cards if c["crunch_open"]]
+    return cards
+
+
 class ProjectsBoardView(CompanyMemberRequiredMixin, View):
     def get(self, request):
-        products = (accessible_products(request.user, request.company)
-                    .select_related("lead").prefetch_related("phase_plans", "crunch_items", "pod_members__user")
-                    .order_by("name"))
-        today = timezone.localdate()
+        cards = board_cards(request)
         q = request.GET.get("q", "").strip()
         lead = request.GET.get("lead", "")
-        if q:
-            products = products.filter(name__icontains=q)
-        if lead == "none":
-            products = products.filter(lead__isnull=True)
-        elif lead.isdigit():
-            products = products.filter(lead_id=int(lead))
-        cards = [_card(p, today) for p in products]
-        if request.GET.get("late"):
-            cards = [c for c in cards if c["late_days"]]
-        if request.GET.get("crunch"):
-            cards = [c for c in cards if c["crunch_open"]]
         columns = [{"key": k, "label": l, "cards": [c for c in cards if c["stage"] == k]} for k, l in lc.STAGES]
         return render(request, "products/projects_board.html", {
             "view": "board", "columns": columns, "total": len(cards),
@@ -112,16 +115,7 @@ class ProjectQuickAddView(CompanyAdminRequiredMixin, View):
             return _respond(request, False, "Give the project a name.", back)
         if stage not in lc.LABELS:
             stage = "creation"
-        slug = base = slugify(name) or "project"
-        n = 2
-        while Product.objects.filter(company=request.company, slug=slug).exists():
-            slug, n = f"{base}-{n}", n + 1
-        product = Product.objects.create(company=request.company, name=name, slug=slug, stage=stage,
-                                         stage_changed_at=timezone.now(), lead=request.user)
-        lc.set_team(product, request.user, [], request.user)
-        lc._log(product, request.user, "setup", f"Project created in {lc.LABELS[stage]}.")
-        log_activity(request.company, "product_created", f"Product '{product.name}' created", actor=request.user,
-                     target_content_type="product", target_object_id=product.pk)
+        lc.create_project(request.company, request.user, request.company_role, name, stage=stage)
         return _respond(request, True, f"{name} added in {lc.LABELS[stage]}.", back)
 
 
@@ -160,7 +154,7 @@ class ProjectLifecycleView(CompanyMemberRequiredMixin, View):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         kind = request.GET.get("kind", "")
-        who = _int_or_none(request.GET.get("who"))
+        who = row_id(request.GET.get("who", ""))
         entries = product.log_entries.select_related("author").prefetch_related("mentions")
         if request.GET.get("mine") == "1":
             entries = entries.filter(mentions=request.user)
@@ -214,8 +208,8 @@ def _schedule_from(post):
 
 
 def _team_from(request, post):
-    ids = {int(i) for i in post.getlist("pod") if str(i).isdigit()}
-    lead_id = _int_or_none(post.get("lead"))
+    ids = {row_id(i) for i in post.getlist("pod")} - {None}
+    lead_id = row_id(post.get("lead", ""))
     users = {u.pk: u for u in _members(request).filter(pk__in=ids | ({lead_id} if lead_id else set()))}
     return users.get(lead_id), [users[i] for i in ids if i in users]
 
@@ -312,28 +306,14 @@ class ProjectNewView(CompanyAdminRequiredMixin, View):
 
         if not name:
             return again("Give the project a name.")
-        slug = base = slugify(name) or "project"
-        n = 2
-        while Product.objects.filter(company=request.company, slug=slug).exists():
-            slug, n = f"{base}-{n}", n + 1
-        first = (phases or lc.KEYS)[0]
-        from django.db import transaction
-
         try:
-            with transaction.atomic():
-                product = Product.objects.create(company=request.company, name=name, slug=slug, description=post.get("description", "")[:2000],
-                                                 stage=first, stage_changed_at=timezone.now())
-                lc.save_plan(product, user=request.user, start=post.get("start_date"), end=post.get("end_date"),
-                             tech_stack=post.get("tech_stack", "").replace("\n", ",").split(","), srs=post.get("srs", ""),
-                             phases=phases or lc.KEYS, schedule=_schedule_from(post))
-                lc.set_team(product, lead or request.user, members, request.user)
-                lc._log(product, request.user, "setup", f"Project created, starting in {lc.LABELS[first]}.")
-                for feature, due, reason in zip(post.getlist("crunch_feature"), post.getlist("crunch_due"), post.getlist("crunch_reason")):
-                    if feature.strip():
-                        lc.add_crunch(product, request.user, request.company_role, feature, due, reason)
+            product = lc.create_project(
+                request.company, request.user, request.company_role, name, description=post.get("description", ""),
+                start=post.get("start_date"), end=post.get("end_date"),
+                tech_stack=post.get("tech_stack", "").replace("\n", ",").split(","), srs=post.get("srs", ""),
+                phases=phases or lc.KEYS, schedule=_schedule_from(post), lead=lead, members=members,
+                crunch=zip(post.getlist("crunch_feature"), post.getlist("crunch_due"), post.getlist("crunch_reason")))
         except lc.LifecycleError as exc:
             return again(str(exc))
-        log_activity(request.company, "product_created", f"Product '{product.name}' created", actor=request.user,
-                     target_content_type="product", target_object_id=product.pk)
         messages.success(request, f"{product.name} created.")
         return redirect("products:project_lifecycle", pk=product.pk)
