@@ -206,6 +206,30 @@ Hours, days and money are decimal text.
   `POST expenses/salary-all/` `{paid_by, mode: salary|direct, month?, category?, q?}` = `{count}`;
   `GET expenses/export/` (**not** `export.csv`). A row on a payslip is frozen (409).
 
+## As built (attendance, payroll)
+
+All need a company. `meta/` also has `correction_statuses`. Money and pay day counts are decimal text.
+Datetimes come back as ISO; **send** them as `YYYY-MM-DDTHH:MM` office time.
+
+- **My attendance.** `GET attendance/me/?month=` (`user_id` for owners and admins; read only then) = `{month, person,
+  shift, today, can_punch, is_off_today, day_ends_at, missing_checkouts, records, summary, week, week_total,
+  corrections}`. `POST attendance/punch/` `{notes?}` = `{action, message, today}`.
+- **Team, owners and admins.** `GET attendance/team/?date=`, `GET attendance/team/week/?date=`,
+  `GET attendance/timesheet/?month=` (`export=csv`), `GET attendance/timesheet/<user>/?month=`,
+  `PUT attendance/weekly-off/` `{days}`. `POST attendance/records/` `{user_id, date, check_in, check_out?, notes}`
+  201 (`notes` required; a day that has a record is `409`), `GET/PATCH attendance/records/<id>/` (only what is sent
+  changes; a blank time clears it).
+- **Corrections.** `GET attendance/corrections/` = `{can_review, max_age_days, mine, pending, decided}`;
+  `POST` `{date, check_in: "HH:MM", check_out, out_next_day, reason}`; `.../<id>/cancel/` (own);
+  `.../approve|reject/` `{note?}` (owners and admins; your own is `403` while another can decide; a decided one `409`).
+- **Payroll, owners and admins.** `GET payroll/runs/` (with `cycles`), `GET payroll/preview/?month=` (saves nothing),
+  **`POST payroll/runs/` `{month}`** creates or replaces payslips (not `POST preview/`; future cycles refused, locked
+  `409`), `GET payroll/runs/<id>/` (`export=csv`; `stale` per slip), `POST .../lock/` `{locked}` (**sets**),
+  `GET/DELETE payroll/payslips/<id>/` (delete: open runs only), `GET/POST payroll/holidays/`,
+  `DELETE payroll/holidays/<id>/`, `GET payroll/profiles/`, **`POST payroll/profiles/`** `{user_id, ...}` (not
+  PATCH; what is left out keeps its value; same `effective_from` edits, a new one is a raise).
+- **Everyone.** `GET payroll/me/`, `GET payroll/me/<id>/` (`404` for anyone else's).
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
@@ -283,13 +307,13 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 ### People and time (`attendance`, `leave`, `dsr`, `payroll`, `expenses`)
 | Endpoint | From |
 |---|---|
-| `GET /attendance/me/`, `POST /attendance/punch/`, `GET /attendance/team/`, `GET /attendance/timesheet/<user>/`, `PUT /attendance/weekly-off/` | `attendance/...` |
-| `GET/POST /attendance/corrections/`, `POST .../<id>/cancel\|approve\|reject/` | `attendance/corrections/...` |
-| `POST /attendance/records/` (add a day), `PATCH /attendance/records/<id>/` | `add/`, `<id>/edit/` |
+| *exists* `GET /attendance/me/`, `POST /attendance/punch/`, `GET /attendance/team/`, `GET /attendance/timesheet/<user>/`, `PUT /attendance/weekly-off/` | `attendance/...` |
+| *exists* `GET/POST /attendance/corrections/`, `POST .../<id>/cancel\|approve\|reject/` | `attendance/corrections/...` |
+| *exists* `POST /attendance/records/` (add a day), `PATCH /attendance/records/<id>/` | `add/`, `<id>/edit/` |
 | *exists* `GET/POST /leave/`, `GET /leave/approvals/`, `POST /leave/preview/`, `POST /leave/<id>/cancel\|approve\|reject/`, `GET /leave/calendar/`, `GET/POST/PATCH /leave/policies/` | `leave/...` |
 | *exists* `GET /dsr/?date=`, `POST /dsr/`, `PATCH/DELETE /dsr/<id>/`, `GET /dsr/log/`, `GET /dsr/suggestions/`, `POST /dsr/suggestions/add\|add-all/` | `dsr/...` |
-| `GET /payroll/runs/`, `POST /payroll/preview/`, `GET /payroll/runs/<id>/`, `POST .../lock/`, `GET/DELETE /payroll/payslips/<id>/`, `GET/POST /payroll/holidays/`, `GET/PATCH /payroll/profiles/` (admin) | `payroll/...` |
-| `GET /payroll/me/`, `GET /payroll/me/<id>/` (member only, **404** for someone else's slip) | `payroll/me/...` |
+| *exists* `GET/POST /payroll/runs/`, `GET /payroll/preview/`, `GET /payroll/runs/<id>/`, `POST .../lock/`, `GET/DELETE /payroll/payslips/<id>/`, `GET/POST /payroll/holidays/`, `GET/POST /payroll/profiles/` (admin) | `payroll/...` |
+| *exists* `GET /payroll/me/`, `GET /payroll/me/<id>/` (member only, **404** for someone else's slip) | `payroll/me/...` |
 | *exists* `GET/POST /expenses/`, `POST /expenses/salary-all/`, `GET/PATCH/DELETE /expenses/<id>/`, `POST .../salary\|repaid/`, `GET/POST .../comments/`, `DELETE .../comments/<id>/`, `GET /expenses/export/` | `expenses/...` |
 
 ### Costing, notifications, presence, settings
