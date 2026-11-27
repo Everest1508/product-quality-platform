@@ -13,6 +13,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.accounts.models import Membership
+from apps.core.icons import PRODUCT_ICONS
 from apps.automation.models import AutoTicketRule
 from apps.core.pagination import PAGE_SIZES, paginate
 from apps.attendance.models import AttendanceCorrection
@@ -22,6 +23,8 @@ from apps.feedback.models import Survey
 from apps.ingestion.models import ErrorGroup
 from apps.leads.models import Lead
 from apps.leave.models import LeaveRequest
+from apps.products.lifecycle import STAGES
+from apps.products.models import Product
 from apps.notifications import reads
 from apps.notifications.models import Notification
 from apps.products.access import (accessible_error_groups, accessible_products, accessible_tickets,
@@ -89,6 +92,9 @@ class MetaSerializer(serializers.Serializer):
     leave_statuses = ChoiceOptionSerializer(many=True)
     expense_categories = ChoiceOptionSerializer(many=True)
     correction_statuses = ChoiceOptionSerializer(many=True)
+    product_icons = serializers.ListField(child=serializers.CharField())
+    product_environments = ChoiceOptionSerializer(many=True)
+    project_stages = ChoiceOptionSerializer(many=True)
 
 
 class TicketFiltersSerializer(serializers.Serializer):
@@ -315,6 +321,9 @@ class MetaView(WebAPIView):
             "leave_statuses": _options(LeaveRequest.Status.choices),
             "expense_categories": _options(Expense.Category.choices),
             "correction_statuses": _options(AttendanceCorrection.Status.choices),
+            "product_icons": list(PRODUCT_ICONS),
+            "product_environments": _options(Product.ENVIRONMENT_CHOICES),
+            "project_stages": _options(STAGES),
         }).data)
 
 

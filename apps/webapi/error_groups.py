@@ -11,13 +11,14 @@ from rest_framework.response import Response
 
 from apps.core.pagination import PAGE_SIZES, paginate
 from apps.errors import queries, service, trends
+from apps.errors.forms import ErrorCreateForm
 from apps.errors.views import linked_tickets
 from apps.ingestion.models import ErrorGroup
 from apps.notifications import reads
 from apps.products.access import accessible_error_groups, require_error_group_access
 from apps.webapi.base import CompanyAPIView
 from apps.webapi.errors import ApiError
-from apps.webapi.tickets import (ERRORS, MAX_ID, WRITE_ERRORS, NamedSerializer, TicketSavedSerializer, _page_info,
+from apps.webapi.tickets import (ERRORS, MAX_ID, WRITE_ERRORS, NamedSerializer, TicketSavedSerializer, _page_info, _read,
                                  _saved)
 
 OCCURRENCES_PAGE_SIZE = 50
@@ -111,8 +112,19 @@ def _items(request, groups):
     return groups
 
 
-def _saved_group(request, group):
-    return Response(ErrorItemSerializer(_items(request, [group])[0]).data)
+def _saved_group(request, group, status=200):
+    group = ErrorGroup.objects.select_related("product").get(pk=group.pk)
+    return Response(ErrorItemSerializer(_items(request, [group])[0]).data, status=status)
+
+
+class ErrorAddSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField(max_value=MAX_ID)
+    title = serializers.CharField(required=False, default="", allow_blank=True)
+    error_type = serializers.CharField(required=False, default="", allow_blank=True)
+    severity = serializers.CharField(required=False, default="medium")
+    environment = serializers.CharField(required=False, default="production")
+    stacktrace = serializers.CharField(required=False, default="", allow_blank=True, max_length=100000)
+    page = serializers.CharField(required=False, default="", allow_blank=True, help_text="Where it happened.")
 
 
 class ErrorListView(CompanyAPIView):
@@ -141,6 +153,17 @@ class ErrorListView(CompanyAPIView):
             "regressed_count": regressed_count,
             **_page_info(page),
         }).data)
+
+    @extend_schema(request=ErrorAddSerializer, responses={201: ErrorItemSerializer, 200: ErrorItemSerializer, **WRITE_ERRORS})
+    def post(self, request):
+        """Record an error by hand. The same title, type and stack trace joins the existing group and answers 200."""
+        data = _read(ErrorAddSerializer, request)
+        form = ErrorCreateForm({**data, "product": data["product_id"]}, company=request.company, user=request.user)
+        if not form.is_valid():
+            fields = {("product_id" if k == "product" else k): [str(x) for x in v] for k, v in form.errors.items()}
+            raise ApiError("invalid", "Check the highlighted fields.", 400, fields)
+        group = form.save(company=request.company, user=request.user)
+        return _saved_group(request, group, status=201 if group.occurrence_count == 1 else 200)
 
 
 class ErrorDetailView(CompanyAPIView):

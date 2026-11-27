@@ -10,6 +10,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.99.0] "Indigobird" — 2026-11-27 · products and the rest for the new web app, and product fixes
+
+> In short: The new web app can now manage products and projects, and a few things that could break product pages are fixed.
+
+### New
+
+- **The new web app has everything for products and projects.** It can create and change products, versions, access, API keys, hosting and milestones, and run the projects board, plans, logs and Crunch items.
+- **The new web app also has the remaining pieces.** These are product dashboards, the summary report, the audit log, adding errors, first-time company setup, push notifications and the list of what is new.
+
+### Better
+
+- **Adding a version that already exists now says so.** Nothing changes until you pick another number.
+
+### Fixed
+
+- **A very large number of planned hours can no longer break the project pages.** It stopped the project and the whole projects board from opening. Hours must be between 0 and 100000.
+- **Adding a version twice no longer removes the current version.** It showed an error page.
+- **Odd values no longer cause error pages.** This covers report dates, the audit log, milestones, access, hosting and the projects board.
+
+### Security
+
+- **A product dashboard shows only that product's activity.** In some cases it also showed activity from other products.
+
 ## [1.98.0] "Hammerkop" — 2026-11-27 · tighter access to app users and email settings
 
 > In short: App users, their cards and email settings are now only for the main company's admins, and the new web app can manage them along with servers.

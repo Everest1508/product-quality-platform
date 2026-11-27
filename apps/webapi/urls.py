@@ -2,8 +2,11 @@ from django.urls import path, re_path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.renderers import JSONRenderer
 
-from apps.webapi import (attendance, automation, cardsnap, costing, dsr, error_groups, expenses, feedback, home, inbox, leads,
-                         leave, mail, payroll, products, profile, reports, servers, session, team, tickets, todos)
+from apps.webapi import (
+    attendance, automation, cardsnap, costing, dashboards, dsr, error_groups, expenses, feedback,
+    home, inbox, leads, leave, mail, payroll, product_admin, profile, projects, reports,
+    servers, session, system, team, tickets, todos,
+)
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
 
@@ -40,8 +43,38 @@ urlpatterns = [
     path("v1/tickets/people/", tickets.TicketPeopleView.as_view()),
     path("v1/tickets/bulk-delete/", tickets.TicketBulkDeleteView.as_view()),
     path("v1/home/", home.HomeView.as_view()),
-    path("v1/products/", products.ProductListView.as_view()),
-    path("v1/products/<int:pk>/", products.ProductDetailView.as_view()),
+    path("v1/products/", product_admin.ProductListView.as_view()),
+    path("v1/products/key-suggestion/", product_admin.KeySuggestionView.as_view()),
+    path("v1/products/<int:pk>/", product_admin.ProductDetailView.as_view()),
+    path("v1/products/<int:pk>/settings/", product_admin.ProductSettingsView.as_view()),
+    path("v1/products/<int:pk>/versions/", product_admin.VersionListView.as_view()),
+    path("v1/products/<int:pk>/versions/<int:version_pk>/", product_admin.VersionView.as_view()),
+    path("v1/products/<int:pk>/access/", product_admin.AccessListView.as_view()),
+    path("v1/products/<int:pk>/access/<int:user_id>/", product_admin.AccessView.as_view()),
+    path("v1/products/<int:pk>/api-keys/", product_admin.APIKeyListView.as_view()),
+    path("v1/products/<int:pk>/hosting/", product_admin.HostingView.as_view()),
+    path("v1/products/<int:pk>/milestones/", product_admin.MilestoneListView.as_view()),
+    path("v1/products/<int:pk>/lifecycle/", projects.LifecycleView.as_view()),
+    path("v1/products/<int:pk>/stage/", projects.StageView.as_view()),
+    path("v1/products/<int:pk>/project/", projects.PlanView.as_view()),
+    path("v1/products/<int:pk>/log/", projects.LogView.as_view()),
+    path("v1/products/<int:pk>/crunch/", projects.CrunchListView.as_view()),
+    path("v1/crunch/<int:pk>/done/", projects.CrunchDoneView.as_view()),
+    path("v1/projects/", projects.BoardView.as_view()),
+    path("v1/api-keys/<int:pk>/rotate/", product_admin.APIKeyRotateView.as_view()),
+    path("v1/api-keys/<int:pk>/revoke/", product_admin.APIKeyRevokeView.as_view()),
+    path("v1/milestones/<int:pk>/", product_admin.MilestoneView.as_view()),
+    path("v1/milestones/<int:pk>/toggle/", product_admin.MilestoneToggleView.as_view()),
+    path("v1/dashboards/product/<int:pk>/", dashboards.ProductDashboardView.as_view()),
+    path("v1/dashboards/summary/", dashboards.SummaryView.as_view()),
+    path("v1/audit/", dashboards.AuditView.as_view()),
+    path("v1/companies/", system.CompanyListView.as_view()),
+    path("v1/notifications/push/", system.PushView.as_view()),
+    path("v1/notifications/push/subscribe/", system.PushSubscribeView.as_view()),
+    path("v1/notifications/push/unsubscribe/", system.PushUnsubscribeView.as_view()),
+    path("v1/presence/beat/", system.PresenceBeatView.as_view()),
+    path("v1/version/", system.VersionView.as_view()),
+    path("v1/changelog/", system.ChangelogView.as_view()),
     path("v1/errors/", error_groups.ErrorListView.as_view()),
     path("v1/errors/<int:pk>/", error_groups.ErrorDetailView.as_view()),
     path("v1/errors/<int:pk>/occurrences/", error_groups.ErrorOccurrencesView.as_view()),

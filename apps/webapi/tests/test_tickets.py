@@ -134,6 +134,7 @@ class MetaAndFiltersTest(TicketCase):
         data = self.c.get(META).json()
         self.assertEqual(sorted(data), ["correction_statuses", "dsr_categories", "dsr_statuses", "error_severities", "error_statuses",
                                         "expense_categories", "lead_statuses", "leave_statuses", "notification_kinds",
+                                        "product_environments", "product_icons", "project_stages",
                                         "roles", "rule_actions", "rule_triggers", "survey_statuses", "survey_types",
                                         "ticket_priorities", "ticket_statuses", "ticket_types"])
         self.assertEqual([o["value"] for o in data["ticket_statuses"]], Ticket.Status.values)
