@@ -6,6 +6,7 @@ from datetime import date
 
 from django.utils import timezone
 
+from apps.core.ids import row_id
 from apps.expenses.models import Expense
 from apps.payroll.service import cycle_bounds
 
@@ -29,11 +30,6 @@ def cycle_range(key):
     """(first day, last day) of the cycle `key` names."""
     y, m = key.split("-")
     return cycle_bounds(date(int(y), int(m), 1))
-
-
-def row_id(raw):
-    """A database id typed into an address, or None."""
-    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 18 else None
 
 
 class Filters:

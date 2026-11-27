@@ -1,6 +1,8 @@
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django import forms
+from django.utils import timezone
 
 from apps.payroll.models import Holiday, PayrollProfile
 
@@ -22,6 +24,7 @@ class HolidayForm(forms.ModelForm):
     def __init__(self, *args, company=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.company = company
+        self.fields["name"].required = False  # `clean_name` fills in "Holiday"
 
     def clean_date(self):
         value = self.cleaned_data["date"]
@@ -124,7 +127,10 @@ class PayrollProfileForm(forms.ModelForm):
         return (self.cleaned_data.get("currency") or "INR").strip().upper()[:8]
 
     def clean_effective_from(self):
-        return self.cleaned_data["effective_from"]
+        value = self.cleaned_data["effective_from"]
+        if not date(2000, 1, 1) <= value <= timezone.localdate() + timedelta(days=366):
+            raise forms.ValidationError("Use a date between 2000 and one year from now.")
+        return value
 
 
 class CycleForm(forms.Form):
