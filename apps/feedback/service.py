@@ -4,6 +4,7 @@ Which surveys a person may open comes from `apps.products.access.accessible_surv
 """
 from django.db.models import Avg, Count
 
+from apps.core.ids import row_id
 from apps.dashboards.service import log_activity
 from apps.feedback.models import Survey, SurveyResponse
 from apps.products.access import accessible_products
@@ -19,6 +20,9 @@ SORT_MAP = {
 
 
 def filter_surveys(request, qs):
+    product = request.GET.get("product")
+    if product:  # junk must give nothing: filtering by None would list the rows that have no product
+        qs = qs.filter(product_id=row_id(product)) if row_id(product) else qs.none()
     status = request.GET.get("status")
     if status:
         qs = qs.filter(status=status)

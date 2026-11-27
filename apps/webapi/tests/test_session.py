@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.webapi.session import PermissionsSerializer
 from apps.accounts import throttle
 from apps.accounts.access import NO_WORKSPACE_MESSAGE
 from apps.accounts.models import Company, Membership
@@ -68,6 +69,7 @@ class SessionTest(WebCase):
             "company": {"id": self.acme.pk, "name": "Acme", "role": "owner"},
             "companies": [{"id": self.acme.pk, "name": "Acme", "role": "owner"}, {"id": self.beta.pk, "name": "Beta", "role": "viewer"}],
             "platform_admin": False,  # two companies and no PLATFORM_COMPANY_ID
+            "permissions": dict.fromkeys(PermissionsSerializer().fields, True),
         })
 
     def test_name_falls_back_to_username_and_staff_without_company_gets_null(self):

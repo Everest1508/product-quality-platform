@@ -4,6 +4,9 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
 from rest_framework.response import Response
 
+from apps.appauth.access import ADMIN_ROLES
+from apps.products import lifecycle as lc
+from apps.products.service import KEY_MANAGER_ROLES
 from apps.core.context_processors import _attach_product_counts
 from apps.core.pagination import PAGE_SIZES, paginate
 from apps.dashboards.service import _build_product_cards
@@ -64,7 +67,15 @@ class ProductMilestoneSerializer(serializers.Serializer):
     status = serializers.CharField(source="computed_status", help_text="upcoming, in_progress, completed or overdue.")
 
 
+class ProductRightsSerializer(serializers.Serializer):
+    """Anyone who can open the product may also add and delete its versions and milestones."""
+    can_manage = serializers.BooleanField(help_text="Edit, delete, access and hosting.")
+    can_manage_keys = serializers.BooleanField()
+    can_work = serializers.BooleanField(help_text="Move the project, write in its log and change its plan.")
+
+
 class ProductDetailSerializer(ProductItemSerializer):
+    permissions = ProductRightsSerializer()
     default_environment = serializers.CharField()
     stage = serializers.CharField()
     start_date = serializers.DateField(allow_null=True)
@@ -117,4 +128,9 @@ class ProductDetailView(CompanyAPIView):
         product = get_object_or_404(accessible_products(request.user, request.company), pk=pk)
         row = _row(_build_product_cards(request.company, [product.pk])[0])
         _attach_product_counts(row)
+        row.permissions = {
+            "can_manage": request.company_role in ADMIN_ROLES,
+            "can_manage_keys": request.company_role in KEY_MANAGER_ROLES,
+            "can_work": lc.can_work(request.user, row, request.company_role),
+        }
         return Response(ProductDetailSerializer(row).data)

@@ -12,6 +12,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
 from rest_framework.response import Response
 
+from apps.dsr.summary import log_summary, sheet_summary
 from apps.accounts.models import Membership
 from apps.dsr import service
 from apps.dsr.models import DSREntry
@@ -79,6 +80,7 @@ class SheetSerializer(serializers.Serializer):
     locked_reason = serializers.CharField(allow_blank=True)
     entries = EntrySerializer(many=True)
     total_hours = serializers.DecimalField(max_digits=10, decimal_places=2)
+    summary_text = serializers.CharField(help_text="For the Copy summary button.")
     today_work = TodayWorkSerializer(allow_null=True, help_text="Only on today's sheet.")
     team = TeamDaySerializer(many=True, help_text="Everyone's totals for the day; owners and admins only.")
 
@@ -98,6 +100,7 @@ class LogSerializer(serializers.Serializer):
     completed = serializers.IntegerField()
     total_hours = serializers.DecimalField(max_digits=12, decimal_places=2)
     truncated = serializers.BooleanField(help_text=f"More than {LOG_LIMIT} rows; only those are here.")
+    summary_text = serializers.CharField(help_text="For the Copy summary button.")
 
 
 class SuggestionSerializer(serializers.Serializer):
@@ -235,7 +238,7 @@ class SheetView(CompanyAPIView):
                     for m in members]
         return Response(SheetSerializer({
             "date": day, "person": person, "can_edit": can, "locked_reason": reason, "entries": entries,
-            "total_hours": _total(entries),
+            "total_hours": _total(entries), "summary_text": sheet_summary(person, day, entries),
             "today_work": service.today_work(request.company, person, today) if day == today else None,
             "team": team,
         }, context=context).data)
@@ -304,6 +307,7 @@ class LogView(CompanyAPIView):
             "days": [{"date": d, "hours": _total(rows), "entries": rows} for d, rows in days.items()],
             "count": len(entries), "completed": sum(1 for e in entries if e.status == "completed"),
             "total_hours": _total(entries), "truncated": total_rows > LOG_LIMIT,
+            "summary_text": log_summary(entries, person is None),
         }, context=context).data)
 
 

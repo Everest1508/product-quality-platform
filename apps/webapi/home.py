@@ -3,10 +3,11 @@
 Pay is never sent (the page does not show it). To-dos, punching in and approving come with their own modules.
 """
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers
 from rest_framework.response import Response
 
+from apps.dashboards import greetings, quotes
 from apps.core import kudos
 from apps.dashboards import todos as todo_service
 from apps.dashboards.service import get_personal_dashboard_data
@@ -160,6 +161,13 @@ class HomeSerializer(serializers.Serializer):
     error_pulse = ErrorPulseSerializer()
     milestones = serializers.ListField(child=serializers.CharField(), help_text="Sentences worth showing this week.")
     admin = AdminHomeSerializer(allow_null=True, help_text="Owners and admins only, otherwise null.")
+    quote = serializers.CharField(help_text="The same all day for one person.")
+    greetings = serializers.DictField(child=serializers.ListField(child=serializers.CharField()),
+                                      help_text="Lines for under the greeting, by time of day.")
+
+
+class HomeQuoteSerializer(serializers.Serializer):
+    quote = serializers.CharField()
 
 
 def _approval(item):
@@ -222,4 +230,14 @@ class HomeView(CompanyAPIView):
             "error_pulse": {**pulse, "daily": pulse["spark"]["counts"]},
             "milestones": kudos.milestones(request.company, request.user),
             "admin": _admin(data) if data["is_privileged"] else None,
+            "quote": quotes.pick(seed=timezone.localdate().toordinal() + request.user.pk),
+            "greetings": greetings.as_json_data()["lines"],
         }).data)
+
+
+class QuoteView(CompanyAPIView):
+    @extend_schema(operation_id="home_quote", parameters=[OpenApiParameter("current", str, description="Not this one.")],
+                   responses={200: HomeQuoteSerializer, **ERRORS})
+    def get(self, request):
+        """"Show another line"."""
+        return Response({"quote": quotes.pick(exclude=request.GET.get("current", ""))})

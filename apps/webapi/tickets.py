@@ -117,8 +117,12 @@ class TicketItemSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField()
 
 
+class TicketRowSerializer(TicketItemSerializer):
+    is_unread = serializers.BooleanField(help_text="You have not opened it yet.")
+
+
 class TicketListSerializer(serializers.Serializer):
-    results = TicketItemSerializer(many=True)
+    results = TicketRowSerializer(many=True)
     count = serializers.IntegerField(help_text="Tickets matching the filters.")
     open_count = serializers.IntegerField(help_text="Of those, the ones not resolved or closed.")
     page = serializers.IntegerField()
@@ -378,7 +382,7 @@ class TicketListView(CompanyAPIView):
         qs = sort_tickets(request, filter_status(request, qs), default=("-created_at",))
         page = paginate(request, qs)
         return Response(TicketListSerializer({
-            "results": page.object_list,
+            "results": reads.flag(page.object_list, request.user, "ticket"),
             "open_count": qs.exclude(status__in=OPEN_EXCLUDED).count(),
             **_page_info(page),
         }).data)

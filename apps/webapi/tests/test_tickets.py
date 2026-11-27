@@ -174,7 +174,7 @@ class ListShapeTest(TicketCase):
             "id": self.login_page.pk, "key": "AUM-001", "title": "Login page crashes", "type": "bug", "status": "open",
             "priority": "critical", "product": {"id": self.aum.pk, "name": "Aurora"},
             "assignees": [{"id": self.ann.pk, "name": "Ann Lee"}, {"id": self.dev.pk, "name": "Dev One"}],
-            "deadline": None, "is_overdue": False,
+            "deadline": None, "is_overdue": False, "is_unread": True,
         })
         self.assertTrue(item["created_at"].endswith("+05:30"), item["created_at"])
 

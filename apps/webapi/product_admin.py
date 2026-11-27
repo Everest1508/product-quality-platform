@@ -11,6 +11,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.accounts.models import Membership
+from apps.ingestion import docs
 from apps.products import service
 from apps.products.access import accessible_products
 from apps.products.forms import ProductCreateForm, ProductEditForm, VersionCreateForm
@@ -277,6 +278,73 @@ def _key(request, pk):
                             product__in=accessible_products(request.user, request.company))
     _require_key_manager(request)
     return key
+
+
+class ErrorCodeSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    text = serializers.CharField()
+
+
+class DocFieldSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    type = serializers.CharField()
+    required = serializers.BooleanField()
+    limits = serializers.CharField(allow_blank=True)
+    note = serializers.CharField(allow_blank=True)
+
+
+class DocEndpointSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    title = serializers.CharField()
+    method = serializers.CharField()
+    path = serializers.CharField()
+    summary = serializers.CharField()
+    notes = serializers.ListField(child=serializers.CharField())
+    fields_ = DocFieldSerializer(many=True)
+    response = serializers.CharField(help_text="An example, as JSON text.")
+    snippets = serializers.DictField(child=serializers.CharField(), help_text="Code by language.")
+
+    def get_fields(self):
+        out = super().get_fields()
+        out["fields"] = out.pop("fields_")
+        return out
+
+
+class SdkStepSerializer(serializers.Serializer):
+    title = serializers.CharField()
+    lang = serializers.CharField()
+    code = serializers.CharField()
+
+
+class SdkFrameworkSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+    lang = serializers.CharField()
+    install = serializers.CharField(allow_blank=True)
+    steps = SdkStepSerializer(many=True)
+
+
+class ApiDocsSerializer(serializers.Serializer):
+    """Text may hold backticks or plain text only; show it as text, never as HTML."""
+    base_url = serializers.CharField(help_text="This site's address, ending in /.")
+    endpoints = DocEndpointSerializer(many=True)
+    error_codes = ErrorCodeSerializer(many=True)
+    sdk_guide = SdkFrameworkSerializer(many=True)
+    sdk_check = serializers.CharField()
+    can_manage_keys = serializers.BooleanField(help_text="When true, `api-keys/` lists and makes keys.")
+
+
+class ApiDocsView(CompanyAPIView):
+    @extend_schema(operation_id="product_api_docs", responses={200: ApiDocsSerializer, **ERRORS})
+    def get(self, request, pk):
+        """How to send errors, feedback and tickets to this product."""
+        _product(request, pk)
+        base = request.build_absolute_uri("/")
+        return Response(ApiDocsSerializer({
+            "base_url": base, "endpoints": docs.build(base),
+            "error_codes": [{"code": str(code), "text": text} for code, text in docs.ERRORS],
+            "sdk_guide": docs.sdk_guide(base), "sdk_check": docs.SDK_CHECK,
+            "can_manage_keys": request.company_role in service.KEY_MANAGER_ROLES}).data)
 
 
 class _NoStore(CompanyAPIView):

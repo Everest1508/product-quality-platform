@@ -2,6 +2,7 @@
 
 Which rules a person may open comes from `apps.products.access.accessible_rules`.
 """
+from apps.core.ids import row_id
 from apps.dashboards.service import log_activity
 
 SORT_MAP = {
@@ -15,6 +16,9 @@ SORT_MAP = {
 
 
 def filter_rules(request, qs):
+    product = request.GET.get("product")
+    if product:  # junk must give nothing: filtering by None would list the rows that have no product
+        qs = qs.filter(product_id=row_id(product)) if row_id(product) else qs.none()
     search = request.GET.get("q", "").strip()
     if search:
         qs = qs.filter(name__icontains=search)

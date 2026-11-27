@@ -6,10 +6,10 @@ from rest_framework.response import Response
 
 from apps.core import search
 from apps.core.pagination import PAGE_SIZES, paginate
-from apps.notifications import service
+from apps.notifications import reads, service
 from apps.notifications.models import Notification
 from apps.webapi.base import CompanyAPIView
-from apps.webapi.tickets import ERRORS, MAX_ID, WRITE_ERRORS, _page_info
+from apps.webapi.tickets import ERRORS, MAX_ID, WRITE_ERRORS, _page_info, _read
 
 
 class SearchItemSerializer(serializers.Serializer):
@@ -106,3 +106,38 @@ class NotificationReadAllView(CompanyAPIView):
     def post(self, request):
         service.mark_read(request.user, request.company)
         return _unread(request)
+
+
+class BadgesSerializer(serializers.Serializer):
+    """The sidebar's counts, as on the website. Tickets and errors: open and not yet opened by you."""
+    open_tickets = serializers.IntegerField()
+    open_errors = serializers.IntegerField()
+    unread_notifications = serializers.IntegerField()
+    pending_corrections = serializers.IntegerField(help_text="0 unless you are an owner or admin.")
+    new_leads = serializers.IntegerField(help_text="0 unless you are an owner or admin.")
+
+
+class MarkReadSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=["ticket", "error"])
+    ids = serializers.ListField(child=serializers.IntegerField(), max_length=500)
+
+
+class MarkedSerializer(serializers.Serializer):
+    marked = serializers.IntegerField(help_text="Ones you cannot open are left out.")
+    badges = BadgesSerializer()
+
+
+class BadgesView(CompanyAPIView):
+    @extend_schema(operation_id="badges", responses={200: BadgesSerializer, **ERRORS})
+    def get(self, request):
+        return Response(reads.badges(request.user, request.company, request.company_role))
+
+
+class MarkReadView(CompanyAPIView):
+    @extend_schema(operation_id="mark_read", request=MarkReadSerializer,
+                   responses={200: MarkedSerializer, **WRITE_ERRORS})
+    def post(self, request):
+        """Mark selected tickets or errors as read. Opening one already does."""
+        data = _read(MarkReadSerializer, request)
+        marked = reads.mark_selected(request.user, request.company, data["kind"], data["ids"])
+        return Response({"marked": marked, "badges": reads.badges(request.user, request.company, request.company_role)})

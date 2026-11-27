@@ -6,6 +6,8 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.response import Response
 
+from apps.webapi.product_admin import SdkFrameworkSerializer
+from apps.ingestion import docs
 from apps.accounts import team
 from apps.accounts.forms import ProfileForm
 from apps.accounts.overview import connected_apps, my_overview
@@ -148,3 +150,18 @@ class ConnectedAppView(CompanyAPIView):
         token.revoked_at = timezone.now()
         token.save(update_fields=["revoked_at"])
         return Response(status=204)
+
+
+class SdkGuideSerializer(serializers.Serializer):
+    base_url = serializers.CharField()
+    sdk_guide = SdkFrameworkSerializer(many=True)
+    sdk_check = serializers.CharField()
+
+
+class SdkGuideView(CompanyAPIView):
+    @extend_schema(operation_id="sdk_guide", responses={200: SdkGuideSerializer, **ERRORS})
+    def get(self, request):
+        """The profile page's setup guide. Each product's `api-docs/` has it too, with the field lists."""
+        base = request.build_absolute_uri("/")
+        return Response(SdkGuideSerializer(
+            {"base_url": base, "sdk_guide": docs.sdk_guide(base), "sdk_check": docs.SDK_CHECK}).data)

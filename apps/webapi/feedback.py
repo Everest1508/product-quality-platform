@@ -122,7 +122,8 @@ def _one(request, survey, status=200):
 class SurveyListView(CompanyAPIView):
     @extend_schema(
         operation_id="feedback_list",
-        parameters=[OpenApiParameter("q", str), OpenApiParameter("status", str, enum=Survey.Status.values),
+        parameters=[OpenApiParameter("product", int, description="One product's only."),
+                    OpenApiParameter("q", str), OpenApiParameter("status", str, enum=Survey.Status.values),
                     OpenApiParameter("type", str, enum=Survey.SurveyType.values),
                     OpenApiParameter("sort", str, enum=list(service.SORT_MAP), description="Default -created."),
                     OpenApiParameter("page", int), OpenApiParameter("per_page", int, enum=PAGE_SIZES)],

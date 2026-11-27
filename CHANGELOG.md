@@ -10,6 +10,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.100.0] "Jacamar" — 2026-11-27 · what the new web app was still missing
+
+> In short: The new web app now knows what each person may do, and has the last pieces that only the website had.
+
+### New
+
+- **The new web app is told what each person may do.** It can show only the buttons that will work, and the server still checks every request.
+- **The new web app has the sidebar counts and unread marks.** You can also select tickets or errors and mark them as read.
+- **The new web app has the remaining small pieces.** These are the product's API help page, the setup guide, surveys and rules for one product, the daily quote and the DSR copy summary.
+
+### Fixed
+
+- **Marking items as read no longer fails on unusual input.** It showed an error page.
+
 ## [1.99.0] "Indigobird" — 2026-11-27 · products and the rest for the new web app, and product fixes
 
 > In short: The new web app can now manage products and projects, and a few things that could break product pages are fixed.

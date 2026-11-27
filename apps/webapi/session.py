@@ -12,7 +12,10 @@ from apps.accounts import signin, throttle
 from apps.accounts.access import NO_WORKSPACE_MESSAGE, pick_membership
 from apps.accounts.forms import LoginForm
 from apps.accounts.models import Membership
-from apps.appauth.access import is_platform_admin
+from apps.appauth.access import ADMIN_ROLES, is_platform_admin
+from apps.dsr import service as dsr
+from apps.leave import service as leave
+from apps.products.service import KEY_MANAGER_ROLES
 from apps.webapi.base import WebAPIView
 from apps.webapi.errors import ApiError
 
@@ -29,12 +32,42 @@ class CompanySerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=Membership.Role.choices)
 
 
+class PermissionsSerializer(serializers.Serializer):
+    """What to show in the active company. The server checks again on every request. Per-item rights come with
+    the item (`can_manage`, `can_edit`, `can_delete`, `can_work`, `can_decide`...)."""
+    manage_products = serializers.BooleanField(help_text="Create, edit, delete, access, hosting, new projects.")
+    manage_api_keys = serializers.BooleanField(help_text="On products the person can open.")
+    manage_team = serializers.BooleanField()
+    delete_errors = serializers.BooleanField()
+    view_audit_log = serializers.BooleanField()
+    view_reports = serializers.BooleanField()
+    manage_leads = serializers.BooleanField()
+    manage_expenses = serializers.BooleanField()
+    manage_costing = serializers.BooleanField()
+    manage_payroll = serializers.BooleanField()
+    manage_attendance = serializers.BooleanField(help_text="Team attendance, timesheets, edits and corrections.")
+    manage_leave_policies = serializers.BooleanField()
+    approve_leave = serializers.BooleanField(help_text="Owners, admins and leave approvers.")
+    manage_servers = serializers.BooleanField()
+    see_all_dsr = serializers.BooleanField()
+
+
+def permissions_for(user, membership):
+    admin = membership.role in ADMIN_ROLES
+    rules = dict.fromkeys(PermissionsSerializer().fields, admin)
+    rules["manage_api_keys"] = membership.role in KEY_MANAGER_ROLES
+    rules["approve_leave"] = leave.is_approver(user, membership.company)
+    rules["see_all_dsr"] = dsr.is_privileged(user, membership.company)
+    return rules
+
+
 class SessionSerializer(serializers.Serializer):
     user = UserSerializer()
     company = CompanySerializer(allow_null=True, help_text="The active company; null for a staff user with no company.")
     companies = CompanySerializer(many=True)
     platform_admin = serializers.BooleanField(
         help_text="May open CardSnap users, cards, scan quality and email settings in the active company.")
+    permissions = PermissionsSerializer(allow_null=True, help_text="Null when there is no company.")
 
 
 class LoginRequestSerializer(serializers.Serializer):
@@ -66,6 +99,7 @@ def session_payload(request, user):
         "company": as_company(active) if active else None,
         "companies": [as_company(m) for m in memberships],
         "platform_admin": bool(active) and is_platform_admin(user, active.company, active.role),
+        "permissions": permissions_for(user, active) if active else None,
     }).data
 
 

@@ -99,7 +99,8 @@ def _save(request, data, instance=None):
 class RuleListView(CompanyAPIView):
     @extend_schema(
         operation_id="automation_rules_list",
-        parameters=[OpenApiParameter("q", str),
+        parameters=[OpenApiParameter("product", int, description="One product's only."),
+                    OpenApiParameter("q", str),
                     OpenApiParameter("trigger", str, enum=AutoTicketRule.TriggerType.values),
                     OpenApiParameter("active", str, enum=["1", "0"]),
                     OpenApiParameter("sort", str, enum=list(service.SORT_MAP), description="Default -created."),
