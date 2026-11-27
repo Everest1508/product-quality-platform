@@ -10,6 +10,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.97.0] "Goshawk" — 2026-11-27 · attendance and payroll for the new web app, and pay fixes
+
+> In short: The new web app can now handle attendance and payroll, and deleting a payslip no longer loses the expenses it was repaying.
+
+### New
+
+- **The new web app has attendance and payroll to build on.** It can punch in and out, show the team and timesheets, handle corrections and run payroll. Everyone can read their own payslips.
+
+### Better
+
+- **Payslips can only be made for cycles that have started.** Salary start dates must be between 2000 and one year from now.
+- **A holiday can be added without a name.** It is called Holiday.
+
+### Fixed
+
+- **Deleting a payslip puts its expenses back to unpaid.** They stayed marked as paid, so they were never repaid.
+- **One salary with a strange date no longer breaks the payroll preview.** A start date in year 1 or 9999 stopped it from opening.
+- **An unreadable time no longer clears a day's attendance.** It now shows a message and keeps the times. Leaving both boxes empty still clears them.
+- **Unusual dates and odd addresses no longer show an error page.** This covers attendance and payroll.
+
 ## [1.96.0] "Frigatebird" — 2026-11-27 · daily reports, leave and expenses for the new web app, and crash fixes
 
 > In short: The new web app can now handle daily status reports, leave and expenses, and several unusual dates and numbers no longer break these pages.

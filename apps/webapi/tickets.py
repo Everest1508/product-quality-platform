@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from apps.accounts.models import Membership
 from apps.automation.models import AutoTicketRule
 from apps.core.pagination import PAGE_SIZES, paginate
+from apps.attendance.models import AttendanceCorrection
 from apps.dsr.models import DSREntry
 from apps.expenses.models import Expense
 from apps.feedback.models import Survey
@@ -87,6 +88,7 @@ class MetaSerializer(serializers.Serializer):
     dsr_statuses = ChoiceOptionSerializer(many=True)
     leave_statuses = ChoiceOptionSerializer(many=True)
     expense_categories = ChoiceOptionSerializer(many=True)
+    correction_statuses = ChoiceOptionSerializer(many=True)
 
 
 class TicketFiltersSerializer(serializers.Serializer):
@@ -312,6 +314,7 @@ class MetaView(WebAPIView):
             "dsr_statuses": _options(DSREntry.Status.choices),
             "leave_statuses": _options(LeaveRequest.Status.choices),
             "expense_categories": _options(Expense.Category.choices),
+            "correction_statuses": _options(AttendanceCorrection.Status.choices),
         }).data)
 
 

@@ -132,7 +132,7 @@ class MetaAndFiltersTest(TicketCase):
     def test_meta_follows_the_models(self):
         self.as_user(self.support)
         data = self.c.get(META).json()
-        self.assertEqual(sorted(data), ["dsr_categories", "dsr_statuses", "error_severities", "error_statuses",
+        self.assertEqual(sorted(data), ["correction_statuses", "dsr_categories", "dsr_statuses", "error_severities", "error_statuses",
                                         "expense_categories", "lead_statuses", "leave_statuses", "notification_kinds",
                                         "roles", "rule_actions", "rule_triggers", "survey_statuses", "survey_types",
                                         "ticket_priorities", "ticket_statuses", "ticket_types"])

@@ -2,8 +2,8 @@ from django.urls import path, re_path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.renderers import JSONRenderer
 
-from apps.webapi import (automation, costing, dsr, error_groups, expenses, feedback, home, inbox, leads, leave,
-                         products, profile, reports, session, team, tickets, todos)
+from apps.webapi import (attendance, automation, costing, dsr, error_groups, expenses, feedback, home, inbox, leads, leave,
+                         payroll, products, profile, reports, session, team, tickets, todos)
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
 
@@ -108,6 +108,29 @@ urlpatterns = [
     path("v1/expenses/<int:pk>/repaid/", expenses.RepaidView.as_view()),
     path("v1/expenses/<int:pk>/comments/", expenses.CommentListView.as_view()),
     path("v1/expenses/<int:pk>/comments/<int:comment_pk>/", expenses.CommentView.as_view()),
+    path("v1/attendance/me/", attendance.MeView.as_view()),
+    path("v1/attendance/punch/", attendance.PunchView.as_view()),
+    path("v1/attendance/team/", attendance.TeamView.as_view()),
+    path("v1/attendance/team/week/", attendance.TeamWeekView.as_view()),
+    path("v1/attendance/weekly-off/", attendance.WeeklyOffView.as_view()),
+    path("v1/attendance/timesheet/", attendance.TimesheetView.as_view()),
+    path("v1/attendance/timesheet/<int:user_id>/", attendance.MonthGridView.as_view()),
+    path("v1/attendance/records/", attendance.RecordListView.as_view()),
+    path("v1/attendance/records/<int:pk>/", attendance.RecordView.as_view()),
+    path("v1/attendance/corrections/", attendance.CorrectionListView.as_view()),
+    path("v1/attendance/corrections/<int:pk>/cancel/", attendance.CorrectionCancelView.as_view()),
+    path("v1/attendance/corrections/<int:pk>/approve/", attendance.CorrectionDecisionView.as_view()),
+    path("v1/attendance/corrections/<int:pk>/reject/", attendance.CorrectionRejectView.as_view()),
+    path("v1/payroll/runs/", payroll.RunListView.as_view()),
+    path("v1/payroll/runs/<int:pk>/", payroll.RunView.as_view()),
+    path("v1/payroll/runs/<int:pk>/lock/", payroll.RunLockView.as_view()),
+    path("v1/payroll/preview/", payroll.PreviewView.as_view()),
+    path("v1/payroll/payslips/<int:pk>/", payroll.PayslipView.as_view()),
+    path("v1/payroll/me/", payroll.MyPayslipListView.as_view()),
+    path("v1/payroll/me/<int:pk>/", payroll.MyPayslipView.as_view()),
+    path("v1/payroll/holidays/", payroll.HolidayListView.as_view()),
+    path("v1/payroll/holidays/<int:pk>/", payroll.HolidayView.as_view()),
+    path("v1/payroll/profiles/", payroll.SalaryListView.as_view()),
     path("v1/schema/", SchemaView.as_view()),
     re_path(r"^.*$", not_found),  # must stay last
 ]
