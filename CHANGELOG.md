@@ -10,6 +10,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.96.0] "Frigatebird" — 2026-11-27 · daily reports, leave and expenses for the new web app, and crash fixes
+
+> In short: The new web app can now handle daily status reports, leave and expenses, and several unusual dates and numbers no longer break these pages.
+
+### New
+
+- **The new web app has three more areas to build on.** It can manage daily status reports, leave and expenses. Expenses are for owners and admins.
+
+### Better
+
+- **Leave and expense dates have sensible limits.** Leave can be booked up to five years ahead. An expense date must be between 2000 and one year from now.
+
+### Fixed
+
+- **One expense with a strange date no longer breaks the expense list.** An expense dated in year 1 or 9999 stopped the whole list from opening.
+- **A leave request whose date has passed can be rejected.** It stayed waiting for ever.
+- **Adding a leave type with an existing name shows a message.** The page showed an error before.
+- **Unusual dates, huge numbers and odd addresses no longer show an error page.** This covers the daily report, leave and expenses.
+
 ## [1.95.0] "Erne" — 2026-11-26 · leads, surveys, rules and costing for the new web app, and safety fixes
 
 > In short: The new web app can now handle leads, surveys, automation rules and cost estimates, and surveys and rules are limited to the projects each person can open.

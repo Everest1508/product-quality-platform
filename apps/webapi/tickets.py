@@ -15,9 +15,12 @@ from rest_framework.response import Response
 from apps.accounts.models import Membership
 from apps.automation.models import AutoTicketRule
 from apps.core.pagination import PAGE_SIZES, paginate
+from apps.dsr.models import DSREntry
+from apps.expenses.models import Expense
 from apps.feedback.models import Survey
 from apps.ingestion.models import ErrorGroup
 from apps.leads.models import Lead
+from apps.leave.models import LeaveRequest
 from apps.notifications import reads
 from apps.notifications.models import Notification
 from apps.products.access import (accessible_error_groups, accessible_products, accessible_tickets,
@@ -80,6 +83,10 @@ class MetaSerializer(serializers.Serializer):
     survey_statuses = ChoiceOptionSerializer(many=True)
     rule_triggers = ChoiceOptionSerializer(many=True)
     rule_actions = ChoiceOptionSerializer(many=True)
+    dsr_categories = ChoiceOptionSerializer(many=True)
+    dsr_statuses = ChoiceOptionSerializer(many=True)
+    leave_statuses = ChoiceOptionSerializer(many=True)
+    expense_categories = ChoiceOptionSerializer(many=True)
 
 
 class TicketFiltersSerializer(serializers.Serializer):
@@ -301,6 +308,10 @@ class MetaView(WebAPIView):
             "survey_statuses": _options(Survey.Status.choices),
             "rule_triggers": _options(AutoTicketRule.TriggerType.choices),
             "rule_actions": _options(AutoTicketRule.ActionType.choices),
+            "dsr_categories": _options(DSREntry.Category.choices),
+            "dsr_statuses": _options(DSREntry.Status.choices),
+            "leave_statuses": _options(LeaveRequest.Status.choices),
+            "expense_categories": _options(Expense.Category.choices),
         }).data)
 
 

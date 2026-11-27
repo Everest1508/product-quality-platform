@@ -2,8 +2,8 @@ from django.urls import path, re_path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.renderers import JSONRenderer
 
-from apps.webapi import (automation, costing, error_groups, feedback, home, inbox, leads, products, profile, reports,
-                         session, team, tickets, todos)
+from apps.webapi import (automation, costing, dsr, error_groups, expenses, feedback, home, inbox, leads, leave,
+                         products, profile, reports, session, team, tickets, todos)
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
 
@@ -85,6 +85,29 @@ urlpatterns = [
     path("v1/costing/<int:pk>/", costing.EstimateDetailView.as_view()),
     path("v1/costing/<int:pk>/duplicate/", costing.EstimateDuplicateView.as_view()),
     path("v1/costing/<int:pk>/quote/", costing.EstimateQuoteView.as_view()),
+    path("v1/dsr/", dsr.SheetView.as_view()),
+    path("v1/dsr/log/", dsr.LogView.as_view()),
+    path("v1/dsr/suggestions/", dsr.SuggestionListView.as_view()),
+    path("v1/dsr/suggestions/add/", dsr.SuggestionAddView.as_view()),
+    path("v1/dsr/suggestions/add-all/", dsr.SuggestionAddAllView.as_view()),
+    path("v1/dsr/<int:pk>/", dsr.EntryView.as_view()),
+    path("v1/leave/", leave.MyLeaveView.as_view()),
+    path("v1/leave/preview/", leave.PreviewView.as_view()),
+    path("v1/leave/approvals/", leave.QueueView.as_view()),
+    path("v1/leave/calendar/", leave.CalendarView.as_view()),
+    path("v1/leave/policies/", leave.PolicyListView.as_view()),
+    path("v1/leave/policies/<int:pk>/", leave.PolicyView.as_view()),
+    path("v1/leave/<int:pk>/cancel/", leave.CancelView.as_view()),
+    path("v1/leave/<int:pk>/approve/", leave.ApproveView.as_view()),
+    path("v1/leave/<int:pk>/reject/", leave.RejectView.as_view()),
+    path("v1/expenses/", expenses.ExpenseListView.as_view()),
+    path("v1/expenses/export/", expenses.ExportView.as_view()),
+    path("v1/expenses/salary-all/", expenses.SalaryAllView.as_view()),
+    path("v1/expenses/<int:pk>/", expenses.ExpenseDetailView.as_view()),
+    path("v1/expenses/<int:pk>/salary/", expenses.SalaryView.as_view()),
+    path("v1/expenses/<int:pk>/repaid/", expenses.RepaidView.as_view()),
+    path("v1/expenses/<int:pk>/comments/", expenses.CommentListView.as_view()),
+    path("v1/expenses/<int:pk>/comments/<int:comment_pk>/", expenses.CommentView.as_view()),
     path("v1/schema/", SchemaView.as_view()),
     re_path(r"^.*$", not_found),  # must stay last
 ]
