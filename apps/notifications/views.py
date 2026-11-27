@@ -91,13 +91,9 @@ class MarkReadView(CompanyMemberRequiredMixin, View):
 
     def post(self, request):
         from apps.notifications import reads
-        from apps.products.access import accessible_error_groups, accessible_tickets
 
         kind = request.POST.get("kind")
         if kind not in ("ticket", "error"):
             return HttpResponseBadRequest("kind")
-        ids = [i for i in request.POST.getlist("ids[]") if i.isdigit()]
-        scope = accessible_tickets if kind == "ticket" else accessible_error_groups
-        objs = list(scope(request.user, request.company).filter(pk__in=ids))
-        reads.mark(request.user, kind, objs)
-        return JsonResponse({"marked": len(objs)})
+        marked = reads.mark_selected(request.user, request.company, kind, request.POST.getlist("ids[]"))
+        return JsonResponse({"marked": marked})

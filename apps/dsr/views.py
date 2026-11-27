@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views import View
 
+from apps.dsr.summary import log_summary, sheet_summary
 from apps.accounts.models import Membership
 from apps.core.mixins import CompanyMemberRequiredMixin
 from apps.dashboards.service import log_activity
@@ -79,24 +80,7 @@ def _get_dsr_context(company, target_user, selected_date, is_privileged):
                 "total_entries": m_entries.count(),
             })
 
-    dsr_lines = [
-        f"📅 DSR: {target_user.get_full_name() or target_user.username} — {selected_date.strftime('%b %d, %Y')}",
-        f"⏱ Total Time: {format_hm(total_hours)} | Tasks Completed: {completed_count}",
-        "--------------------------------------------------",
-    ]
-    if entries.exists():
-        for idx, item in enumerate(entries, 1):
-            badge = "[AUTO] " if item.is_auto_logged else ""
-            cat = f" ({item.get_category_display()})"
-            # Ticket entries already name the product in their text.
-            where = f"[{item.product.name}] " if item.product and f"[{item.product.name}]" not in item.task_name else ""
-            dsr_lines.append(f"{idx}. {badge}{where}{item.task_name}{cat} - {format_hm(item.hours_spent)} [{item.get_status_display()}]")
-            if item.notes:
-                dsr_lines.append(f"   Note: {item.notes}")
-    else:
-        dsr_lines.append("No tasks recorded for this date.")
-
-    copy_summary_text = "\n".join(dsr_lines)
+    copy_summary_text = sheet_summary(target_user, selected_date, entries)
 
     # Open tickets assigned to this person, as one-click task names. Scoped with
     # `accessible_tickets` like every other ticket list, so a suggestion can
@@ -436,7 +420,7 @@ class DSRLogView(CompanyMemberRequiredMixin, View):
         if params.get("export") == "csv":
             return log_csv(entries, start, end)
 
-        days, lines = {}, []
+        days = {}
         for e in entries:
             can_change = (e.user_id == request.user.pk or privileged) and submission_window(e.date, privileged)[0]
             e.can_change = can_change
@@ -450,10 +434,6 @@ class DSRLogView(CompanyMemberRequiredMixin, View):
         for d in day_list:
             d["hours_label"] = format_hm(d["hours"]) if d["hours"] else "0m"
             d["is_today"] = d["date"] == today
-            lines.append(f"📅 {d['date'].strftime('%a, %-d %b')}: {format_hm(d['hours'])}, {len(d['rows'])} task{'s' if len(d['rows']) != 1 else ''}")
-        for e in entries:
-            where = f"[{e.product.name}] " if e.product and f"[{e.product.name}]" not in e.task_name else ""
-            lines.append(f"- {e.date.strftime('%-d %b')} {e.person + ': ' if everyone else ''}{where}{e.task_name} ({e.get_category_display()}) - {format_hm(e.hours_spent)} [{e.get_status_display()}]")
 
         waiting = [e for e in entries if e.needs_time and e.can_change]
         can_log, locked = submission_window(today, privileged)
@@ -467,7 +447,7 @@ class DSRLogView(CompanyMemberRequiredMixin, View):
             "members": User.objects.filter(memberships__company=request.company).order_by("username") if privileged else [],
             "days": day_list, "count": len(entries), "completed": sum(1 for e in entries if e.status == "completed"),
             "total_label": format_hm(total) if total else "0m", "truncated": total_rows > self.MAX_ROWS,
-            "summary_text": "\n".join(lines) if entries else "No tasks recorded for this period.",
+            "summary_text": log_summary(entries, everyone),
             "can_log": can_log_here, "locked_reason": locked, "products": products,
             "categories": DSREntry.Category.choices, "statuses": DSREntry.Status.choices,
             "waiting": waiting,
