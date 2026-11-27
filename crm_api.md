@@ -230,6 +230,15 @@ Datetimes come back as ISO; **send** them as `YYYY-MM-DDTHH:MM` office time.
   PATCH; what is left out keeps its value; same `effective_from` edits, a new one is a raise).
 - **Everyone.** `GET payroll/me/`, `GET payroll/me/<id>/` (`404` for anyone else's).
 
+## As built (settings, servers, CardSnap admin)
+
+- **Main company only** (`app-users/…`, `settings/email/…`): owners and admins of the company in `PLATFORM_COMPANY_ID`. With it unset: superusers, plus owners and admins while there is only one company. Everyone else gets 403, other companies' owners too (there is no per-company data, so no 404). `session/` has `platform_admin`: show those screens only when true. Every response is `Cache-Control: no-store`.
+- `app-users/`: `{results, stats, count, page, pages}`. `app-users/<uuid>/`: `{user, sessions, events, card_count}`. `POST app-users/<uuid>/<action>/` (revoke takes `reason`) returns the user; purge is 204; revoke, restore or delete on a deleted user is 409. CSV at `app-users/export/`.
+- `app-users/cards/`: one shape for both views (`view`, `users`, `cards`, `stats`, `sort`, `owners`, `exhibitions`, paging). `cards/<uuid>/` is flat, with `notes` and `other_cards`. List, search, detail and export each write an access-log row.
+- `app-users/scan-quality/`: `view` is `one` (`rows`, `scans`, `rate`, `per_version`) or `compare` (`compare_rows`, `a_*`, `b_*`). `confidence` is 0 to 1.
+- `settings/email/`: GET, PUT, DELETE. `api_key` is never returned. Blank keeps the saved key only while `api_url` is unchanged. `POST settings/email/test/` mails the signed-in person; failure is 400 `test_failed` with the reason.
+- `servers/`: owners and admins of the current company (any company). `password` is write-only; only `has_password` comes back.
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
@@ -322,12 +331,12 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 | *exists* `GET/POST /costing/`, `GET/PATCH/DELETE /costing/<id>/`, `POST .../duplicate/`, `POST /costing/calc/`, `GET .../quote/` | `costing/...` |
 | *exists* `GET /notifications/`, `POST /notifications/<id>/read/`, `POST /notifications/read-all/` (still to build: `POST /notifications/push/subscribe\|unsubscribe/`) | `notifications/...` |
 | `POST /presence/beat/` (polling fallback) | `presence/beat/` |
-| `GET/PUT /settings/email/` (owners and admins; the key is write-only) | `settings/email/` |
-| `GET/POST /servers/`, `DELETE /servers/<id>/` | `servers/...` |
-| `GET /app-users/`, `GET /app-users/<id>/`, `POST .../<id>/revoke\|restore\|logout\|delete\|purge/`, `GET /app-users/export/` | `app-users/...` |
-| `GET /app-users/cards/` as two views: `?view=users` (one row per person: backup on/off, card count, last backup) and `?view=cards` (filters `user`, `exhibition`, `from`, `to`, `multi=1` for scanned more than once, `q`; `sort` = `-updated` default, `name`, `company`, `owner`, each with `-`; plus the stat tiles `total`, `users_on`, `week`; and the owner and exhibition choices for the filter bar) | `app-users/cards/` |
-| `GET /app-users/scan-quality/` (overview: `version`, `from`, `to`, `mode`, `parser`; compare: `view=compare&a=&b=`; returns tiles, per-field rows with fix rate and average confidence, version choices), `GET /app-users/scan-quality/export/` (CSV of the same view) | `app-users/scan-quality/` |
-| `GET /app-users/cards/<id>/` (card, owner, owner's other card count), `GET /app-users/cards/export/` (CSV of the same filters) | `app-users/cards/<id>/`, `cards/export.csv` |
+| `GET/PUT /settings/email/` (owners and admins; the key is write-only) *exists* | `settings/email/` |
+| `GET/POST /servers/`, `DELETE /servers/<id>/` *exists* | `servers/...` |
+| `GET /app-users/`, `GET /app-users/<id>/`, `POST .../<id>/revoke\ *exists* |restore\|logout\|delete\|purge/`, `GET /app-users/export/` | `app-users/...` |
+| `GET /app-users/cards/` as two views: `?view=users` (one row per person: backup on/off, card count, last backup) and `?view=cards` (filters `user`, `exhibition`, `from`, `to`, `multi=1` for scanned more than once, `q`; `sort` = `-updated` default, `name`, `company`, `owner`, each with `-`; plus the stat tiles `total`, `users_on`, `week`; and the owner and exhibition choices for the filter bar) *exists* | `app-users/cards/` |
+| `GET /app-users/scan-quality/` (overview: `version`, `from`, `to`, `mode`, `parser`; compare: `view=compare&a=&b=`; returns tiles, per-field rows with fix rate and average confidence, version choices), `GET /app-users/scan-quality/export/` (CSV of the same view) *exists* | `app-users/scan-quality/` |
+| `GET /app-users/cards/<id>/` (card, owner, owner's other card count), `GET /app-users/cards/export/` (CSV of the same filters) *exists* | `app-users/cards/<id>/`, `cards/export.csv` |
 
 The three card endpoints (list, detail and CSV export) each write an `AppCardAccessLog` row (who, whose cards, when, filters). The scan-quality endpoints do not: they return counts only, no card text. The React app must call them like any other: **never cache them client-side across visits**, or the access log undercounts. Cards waiting for erasure (`deletion_requested_at` set) never appear: read through `AppCard.objects.live()`. The card payload carries `scan_count` and `exhibition_name`; the "Merged" badge is `scan_count > 1`.
 | *exists* `GET /meta/` ticket statuses, priorities, types and roles. Version and changelog still to add | `api/v1/version\|changelog/` |
