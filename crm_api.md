@@ -250,6 +250,17 @@ Datetimes come back as ISO; **send** them as `YYYY-MM-DDTHH:MM` office time.
 - `POST errors/`: 201 for a new group, 200 when it joined one.
 - `POST companies/` (signed in, no company yet; else 409) answers the session. `notifications/push/` (GET the key; `subscribe/`, `unsubscribe/` are 204), `presence/beat/`, `version/`, `changelog/`.
 
+## As built (permissions and the last gaps, 1.100.0)
+
+Found by comparing the website with this API, which the endpoint map had not covered.
+
+- **Permissions:** `session/` has `permissions` (company-wide flags, null with no company) next to `platform_admin`; `products/<id>/` has `permissions {can_manage, can_manage_keys, can_work}`. Per-item rights stay on the item (`can_edit`, `can_delete`, `can_decide`...). A test checks the website and API admit the same roles, and that each flag matches what the server allows.
+- `badges/` (the sidebar counts), `POST notifications/mark-read/ {kind: ticket|error, ids}` (at most 500), `is_unread` on ticket list rows.
+- `products/<id>/api-docs/` (anyone with the product; key names are only in `api-keys/`), `profile/sdk-guide/`.
+- `?product=<id>` on `feedback/` and `automation/rules/`.
+- `home/` has `quote` and `greetings`; `home/quote/?current=`. `dsr/` and `dsr/log/` have `summary_text`.
+- Still on the website only: answering a public survey.
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,

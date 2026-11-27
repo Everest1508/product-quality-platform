@@ -1316,3 +1316,11 @@ decided what and strike the item** rather than deleting it.
 - **Fixed (reproduced first):** the product dashboard's fallback showed other products' activity, and matched `product_access` row ids as product ids; plan hours too big for `DECIMAL(7,1)` saved and then 500'd the product page and the whole board (nan/inf 500'd on save); duplicate version 500'd after unsetting the current one; negative/huge milestone order, junk ids, report dates at year 1/9999 and non-object push/presence bodies 500'd.
 - **Check on live:** `manage.py audit_decimals --model products.PhasePlan` (local data was clean).
 - **Open, unchanged (from reading code):** viewers can add and delete versions and milestones; push subscribe accepts any https address, which the server will later POST to; the Discord webhook accepts any http(s) address too.
+
+## 2026-11-27 (web API 1.100.0 "Jacamar": permissions and gaps the plan missed)
+- User asked for "all, with the permissions". The 1.99.0 "map fully built" claim was true of the map only.
+- Added: `session/` and product `permissions`, `badges/`, `notifications/mark-read/` (earlier wrongly matched to `notifications/<id>/read/`), ticket `is_unread`, `api-docs/`, `profile/sdk-guide/`, `?product=` for surveys and rules, Home quote and greetings, DSR `summary_text`.
+- New `apps/dsr/summary.py`; sidebar counts moved to `notifications.reads.badges` (website uses it too).
+- **Fixed:** website `/notifications/mark-read/` 500'd on a very large id.
+- The website/API role comparison found no difference in who is let in. It covers the pairs listed in `test_batch11`, not every route.
+- The docs endpoint leaves out key names: the website page shows them to anyone with the product, the API only to key managers (unchanged, stricter).
