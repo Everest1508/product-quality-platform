@@ -1288,3 +1288,9 @@ decided what and strike the item** rather than deleting it.
 - **Behaviour change:** rules with no product are owner/admin only.
 - **Open / unchanged:** any role, viewers included, can create and delete surveys and rules for products they can open; a rule's assignee need not have access to its product; no public JSON survey-answer endpoint; no lead or survey edit.
 - **To-do DSR fix (reported by the React app, its API_REQUESTS.md item 10):** `todos.sync_dsr` looked up the to-do's DSR row on any date, so finishing it again on a later day overwrote the past day and logged nothing today. It now only touches today's row. Rows already overwritten before this fix are not repaired (the old hours are gone).
+
+## 2026-11-27 (web API batch 7: DSR, leave, expenses, 1.96.0 "Frigatebird")
+- Web API `webapi/dsr.py`, `leave.py`, `expenses.py`. Leave changes and their side effects moved into `leave/service.py` (`is_approver` too); expense figures and changes into `expenses/service.py`; DSR date, log and today-meter rules into `dsr/service.py`.
+- **Fixed (reproduced first):** an expense dated year 1 or 9999 was saved and then broke the list for good (new date bounds, and `cycle_key` clamps rows already saved); extreme dates/`year`/`user_id`/`paid_by` and 40-digit hours 500'd; duplicate leave type name 500'd; leave ending 9999-12-31 500'd; a pending request with a past start could not be rejected.
+- **Behaviour change:** leave at most five years ahead; expense dates 2000 to one year ahead; rejecting ignores booking rules (an unreadable date is still refused).
+- **Open, needs a decision:** a leave approver can approve their own request, with a manual all-paid split. Unchanged (it affects pay). Attendance corrections forbid this unless they are the only owner or admin.

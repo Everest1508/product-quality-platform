@@ -180,6 +180,32 @@ All need a company. `meta/` also has `lead_statuses`, `survey_types`, `survey_st
   `POST costing/calc/` (result only, nothing saved), `POST costing/<id>/duplicate/`, `GET costing/<id>/quote/`
   (the only client-safe view). Inputs outside 0.01 to 10,000,000,000 count as 0; day counts are whole, 0 to 36500.
 
+## As built (DSR, leave, expenses)
+
+All need a company. `meta/` also has `dsr_categories`, `dsr_statuses`, `leave_statuses`, `expense_categories`.
+Hours, days and money are decimal text.
+
+- **DSR.** `GET dsr/?date=&user_id=` = `{date, person, can_edit, locked_reason, entries, total_hours, today_work, team}`;
+  `POST dsr/` `{task_name, hours: "1h 30m", product?, category?, status?, notes?, date?, user_id?}` 201;
+  `PATCH` (only what changes) / `DELETE dsr/<id>/`. Use each entry's `can_edit`. `GET dsr/log/` (`range` today,
+  yesterday, 7d, 30d, or `date`, or `from`/`to` up to a year; `user_id` an id or `all`; `q`; `export=csv`; 500 rows).
+  `GET dsr/suggestions/?date=`, `POST .../add/` `{ticket_id, hours}`, `POST .../add-all/` (today).
+  `user_id` and `team` are for owners and admins. Today is open to all, earlier days to owners and admins, future
+  days to nobody (403).
+- **Leave.** `GET leave/?year=` = `{year, can_approve, balances, requests}` (the balances list is also the leave
+  types to apply for); `POST leave/` and `POST leave/preview/` `{policy_id, start_date, end_date, is_half_day,
+  reason}`; `POST leave/<id>/cancel/` (own, pending). Approvers: `GET leave/approvals/?status=` (paged, `auto` split
+  and clash), `POST leave/<id>/approve/` (all optional; `split_mode: "manual"` with `paid_days`, `unpaid_days`),
+  `POST .../reject/` `{note}`. An already decided request is `409 conflict`. `GET leave/calendar/?month=` (everyone;
+  `policy` blank unless approver). Owners and admins: `GET/POST leave/policies/`, `PATCH leave/policies/<id>/`
+  (there is no delete, as on the website).
+- **Expenses, owners and admins.** `GET expenses/?month=&category=&paid_by=&q=` (`month` is a pay cycle or `all`;
+  with `results` at most 200, totals, `to_pay`, `months`, `people`); `POST` 201; `GET expenses/<id>/` =
+  `{expense, comments}`; `PATCH`, `DELETE`; `POST .../salary/` `{to_salary}` and `.../repaid/` `{repaid}` (**set**);
+  `POST .../comments/` `{body}` (answers the detail), `DELETE .../comments/<cid>/` (own only);
+  `POST expenses/salary-all/` `{paid_by, mode: salary|direct, month?, category?, q?}` = `{count}`;
+  `GET expenses/export/` (**not** `export.csv`). A row on a payslip is frozen (409).
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
@@ -260,11 +286,11 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 | `GET /attendance/me/`, `POST /attendance/punch/`, `GET /attendance/team/`, `GET /attendance/timesheet/<user>/`, `PUT /attendance/weekly-off/` | `attendance/...` |
 | `GET/POST /attendance/corrections/`, `POST .../<id>/cancel\|approve\|reject/` | `attendance/corrections/...` |
 | `POST /attendance/records/` (add a day), `PATCH /attendance/records/<id>/` | `add/`, `<id>/edit/` |
-| `GET/POST /leave/`, `POST /leave/preview/`, `POST /leave/<id>/cancel\|approve\|reject/`, `GET /leave/calendar/`, `GET/POST/PATCH /leave/policies/` | `leave/...` |
-| `GET /dsr/?date=`, `POST /dsr/`, `PATCH/DELETE /dsr/<id>/`, `GET /dsr/suggestions/`, `POST /dsr/suggestions/add\|add-all/` | `dsr/...` |
+| *exists* `GET/POST /leave/`, `GET /leave/approvals/`, `POST /leave/preview/`, `POST /leave/<id>/cancel\|approve\|reject/`, `GET /leave/calendar/`, `GET/POST/PATCH /leave/policies/` | `leave/...` |
+| *exists* `GET /dsr/?date=`, `POST /dsr/`, `PATCH/DELETE /dsr/<id>/`, `GET /dsr/log/`, `GET /dsr/suggestions/`, `POST /dsr/suggestions/add\|add-all/` | `dsr/...` |
 | `GET /payroll/runs/`, `POST /payroll/preview/`, `GET /payroll/runs/<id>/`, `POST .../lock/`, `GET/DELETE /payroll/payslips/<id>/`, `GET/POST /payroll/holidays/`, `GET/PATCH /payroll/profiles/` (admin) | `payroll/...` |
 | `GET /payroll/me/`, `GET /payroll/me/<id>/` (member only, **404** for someone else's slip) | `payroll/me/...` |
-| `GET/POST /expenses/`, `GET/PATCH/DELETE /expenses/<id>/`, `POST .../salary\|repaid/`, `GET/POST .../comments/`, `DELETE .../comments/<id>/`, `GET /expenses/export/` | `expenses/...` |
+| *exists* `GET/POST /expenses/`, `POST /expenses/salary-all/`, `GET/PATCH/DELETE /expenses/<id>/`, `POST .../salary\|repaid/`, `GET/POST .../comments/`, `DELETE .../comments/<id>/`, `GET /expenses/export/` | `expenses/...` |
 
 ### Costing, notifications, presence, settings
 | Endpoint | From |
