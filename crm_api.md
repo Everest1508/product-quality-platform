@@ -239,6 +239,17 @@ Datetimes come back as ISO; **send** them as `YYYY-MM-DDTHH:MM` office time.
 - `settings/email/`: GET, PUT, DELETE. `api_key` is never returned. Blank keeps the saved key only while `api_url` is unchanged. `POST settings/email/test/` mails the signed-in person; failure is 400 `test_failed` with the reason.
 - `servers/`: owners and admins of the current company (any company). `password` is write-only; only `has_password` comes back.
 
+## As built (products, projects, dashboards, setup)
+
+- **Products:** `POST products/`, `PATCH|DELETE products/<id>/`, `GET products/<id>/settings/` (the edit form, with the webhook), `products/key-suggestion/`: owners and admins. `meta/` has `product_icons`, `product_environments`, `project_stages`. Milestone fields are `name` and `target_date`.
+- **Anyone who can open the product:** `versions/` and `milestones/` (as on the website, viewers included).
+- **`access/`** (owners, admins): GET, `POST {user_id}`, `DELETE access/<user_id>/`. **`hosting/`** (owners, admins): GET, PATCH `{server_id, server_path}`; null clears.
+- **`api-keys/`** (owners, admins, developers): the raw `key` is in the create and rotate answers only; these responses are `no-store`. Rotating a key that no longer works is 409. The website also shows key names to other roles; the API does not.
+- **Projects:** `projects/` (board; `POST` for owners and admins), `products/<id>/lifecycle/`, `stage/`, `project/` (GET, PATCH keeps what is not sent), `log/`, `crunch/`, `POST crunch/<id>/done/`. Reading needs the product; changing needs `can_work` (lead, Pod, owner, admin), else 403.
+- `dashboards/product/<id>/`, `dashboards/summary/` (own activity for non-admins; dates are kept between 2000 and a year ahead), `audit/` (owners, admins).
+- `POST errors/`: 201 for a new group, 200 when it joined one.
+- `POST companies/` (signed in, no company yet; else 409) answers the session. `notifications/push/` (GET the key; `subscribe/`, `unsubscribe/` are 204), `presence/beat/`, `version/`, `changelog/`.
+
 ## Production settings the React app needs
 
 **Recommended: one origin.** The web server serves React at `/` and forwards `/api/` to Django. No CORS, no shared cookies,
@@ -265,7 +276,7 @@ Throttle counts are per process; use a shared cache with more than one worker.
 | *exists* `GET /session/` `{user, company, companies}` (no feature flags yet; `company` is `null` for staff with no company), `POST /session/login/` `{username, password}`, `POST /session/logout/` (204) | `login/`, `logout/` |
 | *exists* `POST /session/company/` `{company_id}` | `company/switch/` |
 | *exists* `GET /schema/` OpenAPI (signed in), or `manage.py spectacular --file schema.yml` | |
-| `POST /companies/` create (first-run setup) | `company/setup/` |
+| *exists* `POST /companies/` create (first-run setup) | `company/setup/` |
 | *exists* `GET/POST /team/`, `GET/PATCH/DELETE /team/<id>/` (no separate invite path) | `team/...` |
 | *exists* `GET/PATCH /profile/`, `GET/POST /profile/notifications/`, `GET /profile/apps/`, `DELETE /profile/apps/<id>/` | `profile/...` |
 
@@ -273,8 +284,8 @@ Throttle counts are per process; use a shared cache with more than one worker.
 | Endpoint | From |
 |---|---|
 | *exists* `GET /home/` personal dashboard (`get_personal_dashboard_data`) | `dashboards/` |
-| `GET /dashboards/product/<id>/`, `GET /dashboards/summary/` | `dashboards/product/...`, `reports/` |
-| `GET /audit/` (owners and admins) | `dashboards/audit/` |
+| *exists* `GET /dashboards/product/<id>/`, `GET /dashboards/summary/` | `dashboards/product/...`, `reports/` |
+| *exists* `GET /audit/` (owners and admins) | `dashboards/audit/` |
 | *exists* `GET/POST /todos/`, `POST /todos/<id>/done/`, `DELETE /todos/<id>/`, `POST /todos/clear-done/` | `dashboards/todos/...` |
 | *exists* `GET /reports/`, `GET /reports/<key>/` (+ `?export=csv\|xlsx` download) | `reports/...` |
 | *exists* `GET /search/?q=` (already scoped by access) | `search/` |
@@ -282,14 +293,14 @@ Throttle counts are per process; use a shared cache with more than one worker.
 ### Products (`apps/products`)
 | Endpoint | From |
 |---|---|
-| *exists* `GET /products/`, `GET /products/<id>/` (writes still to build: `POST /products/`, `PATCH/DELETE /products/<id>/`, `GET /products/key-suggestion/?name=`) | `products/...` |
-| `POST /products/<id>/lifecycle/`, `.../stage/`, `.../project/` | same names |
-| `GET/POST /products/<id>/versions/`, `DELETE .../versions/<v>/` | `versions/...` |
-| `GET/POST/DELETE /products/<id>/access/` (who can see this product) | `access/...` |
-| `GET/POST /products/<id>/api-keys/`, `POST /api-keys/<id>/rotate/`, `POST /api-keys/<id>/revoke/` (raw key shown **once**) | `api-keys/...` |
-| `GET/PATCH /products/<id>/hosting/`, `GET/POST /products/<id>/log/`, `GET/POST /products/<id>/crunch/`, `POST /crunch/<id>/done/` | same names |
-| `GET/POST /products/<id>/milestones/`, `POST /milestones/<id>/toggle/`, `DELETE /milestones/<id>/` | `milestones/...` |
-| `GET/POST /projects/` (project list and mapping) | `products/projects/...` |
+| *exists* `GET /products/`, `GET /products/<id>/`; *exists* `POST /products/`, `PATCH/DELETE /products/<id>/`, `GET /products/<id>/settings/`, `GET /products/key-suggestion/?name=` | `products/...` |
+| *exists* `POST /products/<id>/lifecycle/`, `.../stage/`, `.../project/` | same names |
+| *exists* `GET/POST /products/<id>/versions/`, `DELETE .../versions/<v>/` | `versions/...` |
+| *exists* `GET/POST/DELETE /products/<id>/access/` (who can see this product) | `access/...` |
+| *exists* `GET/POST /products/<id>/api-keys/`, `POST /api-keys/<id>/rotate/`, `POST /api-keys/<id>/revoke/` (raw key shown **once**) | `api-keys/...` |
+| *exists* `GET/PATCH /products/<id>/hosting/`, `GET/POST /products/<id>/log/`, `GET/POST /products/<id>/crunch/`, `POST /crunch/<id>/done/` | same names |
+| *exists* `GET/POST /products/<id>/milestones/`, `POST /milestones/<id>/toggle/`, `DELETE /milestones/<id>/` | `milestones/...` |
+| *exists* `GET/POST /projects/` (project list and mapping) | `products/projects/...` |
 
 ### Tickets (`apps/tickets`; the product-scoped lists are the same endpoint with `?product=`)
 | Endpoint | From |
@@ -307,7 +318,7 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 ### Errors, automation, feedback, leads
 | Endpoint | From |
 |---|---|
-| *exists* `GET /errors/`, `GET/DELETE /errors/<id>/`, `GET .../occurrences/`, `POST /errors/<id>/status\|ignore\|resolve\|convert-to-ticket/` (still to build: `POST /errors/`) | `errors/...`, `products/<id>/errors/...` |
+| *exists* `GET /errors/`, `GET/DELETE /errors/<id>/`, `GET .../occurrences/`, `POST /errors/<id>/status\|ignore\|resolve\|convert-to-ticket/`; *exists* `POST /errors/` | `errors/...`, `products/<id>/errors/...` |
 | *exists* `GET/POST /automation/rules/`, `GET/PATCH/DELETE /automation/rules/<id>/`, `POST .../toggle/` | `automation/...` |
 | *exists* `GET/POST /feedback/`, `GET/DELETE /feedback/<id>/`, `POST /feedback/<id>/status/`, `GET /feedback/cs-hub/` | `feedback/...` |
 | *not built* public `POST /feedback/respond/<id>/` (the website page `public_url` is used) | `feedback/respond/<id>/` |
@@ -329,8 +340,8 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 | Endpoint | From |
 |---|---|
 | *exists* `GET/POST /costing/`, `GET/PATCH/DELETE /costing/<id>/`, `POST .../duplicate/`, `POST /costing/calc/`, `GET .../quote/` | `costing/...` |
-| *exists* `GET /notifications/`, `POST /notifications/<id>/read/`, `POST /notifications/read-all/` (still to build: `POST /notifications/push/subscribe\|unsubscribe/`) | `notifications/...` |
-| `POST /presence/beat/` (polling fallback) | `presence/beat/` |
+| *exists* `GET /notifications/`, `POST /notifications/<id>/read/`, `POST /notifications/read-all/`; *exists* `GET /notifications/push/`, `POST /notifications/push/subscribe\|unsubscribe/` | `notifications/...` |
+| *exists* `POST /presence/beat/` (polling fallback) | `presence/beat/` |
 | `GET/PUT /settings/email/` (owners and admins; the key is write-only) *exists* | `settings/email/` |
 | `GET/POST /servers/`, `DELETE /servers/<id>/` *exists* | `servers/...` |
 | `GET /app-users/`, `GET /app-users/<id>/`, `POST .../<id>/revoke\ *exists* |restore\|logout\|delete\|purge/`, `GET /app-users/export/` | `app-users/...` |
@@ -339,7 +350,7 @@ call `Ticket.transition_to()` (this also writes the DSR entry).
 | `GET /app-users/cards/<id>/` (card, owner, owner's other card count), `GET /app-users/cards/export/` (CSV of the same filters) *exists* | `app-users/cards/<id>/`, `cards/export.csv` |
 
 The three card endpoints (list, detail and CSV export) each write an `AppCardAccessLog` row (who, whose cards, when, filters). The scan-quality endpoints do not: they return counts only, no card text. The React app must call them like any other: **never cache them client-side across visits**, or the access log undercounts. Cards waiting for erasure (`deletion_requested_at` set) never appear: read through `AppCard.objects.live()`. The card payload carries `scan_count` and `exhibition_name`; the "Merged" badge is `scan_count > 1`.
-| *exists* `GET /meta/` ticket statuses, priorities, types and roles. Version and changelog still to add | `api/v1/version\|changelog/` |
+| *exists* `GET /meta/` ticket statuses, priorities, types and roles. *exists* `GET /version/`, `GET /changelog/` | `api/v1/version\|changelog/` |
 
 Left as they are: `/api/v1/*` (SDK ingestion), `/api/serop/*`, `/oauth/*`, `/api/app-auth/*`, the lead webhook, and the
 public CardSnap pages.

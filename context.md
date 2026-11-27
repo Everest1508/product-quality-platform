@@ -1309,3 +1309,10 @@ decided what and strike the item** rather than deleting it.
 - Web API `webapi/cardsnap.py`, `mail.py`, `servers.py`; changes shared in `appauth/staff.py`, `serop/service.py`. `session/` gained `platform_admin`.
 - **Open, needs a decision (from reading code, not tested):** any user can still create a company through Serop; an owner/admin of any company can add an existing CRM user to it by email (Serop invite) and then change that user's name, email and Discord id on the team page, which are account-wide. No password reset on the CRM, so it is not a takeover, but it can stop them signing in by email.
 - **Web API still not built** (in `crm_api.md`'s map, outside batches 1-9): company setup, product dashboard and summary, audit log, product writes (create/edit/delete, lifecycle, versions, access, API keys, hosting, log, crunch, milestones, projects), `POST errors/`, push subscribe, presence beat, version/changelog.
+
+## 2026-11-27 (web API batch 10: products, projects, dashboards, setup, 1.99.0 "Indigobird")
+- The `crm_api.md` endpoint map is now fully built, apart from the public survey-answer POST, left out on purpose.
+- Web API `webapi/product_admin.py`, `projects.py`, `dashboards.py`, `system.py`, `POST errors/`. Product changes moved into new `products/service.py`; project creation into `lifecycle.create_project`; push, presence beat and company setup into their services.
+- **Fixed (reproduced first):** the product dashboard's fallback showed other products' activity, and matched `product_access` row ids as product ids; plan hours too big for `DECIMAL(7,1)` saved and then 500'd the product page and the whole board (nan/inf 500'd on save); duplicate version 500'd after unsetting the current one; negative/huge milestone order, junk ids, report dates at year 1/9999 and non-object push/presence bodies 500'd.
+- **Check on live:** `manage.py audit_decimals --model products.PhasePlan` (local data was clean).
+- **Open, unchanged (from reading code):** viewers can add and delete versions and milestones; push subscribe accepts any https address, which the server will later POST to; the Discord webhook accepts any http(s) address too.
