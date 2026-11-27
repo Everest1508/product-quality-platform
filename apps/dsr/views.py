@@ -1,8 +1,8 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth import get_user_model
-from django.db.models import Sum, Count
+from django.db.models import Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -11,11 +11,10 @@ from django.views import View
 from apps.accounts.models import Membership
 from apps.core.mixins import CompanyMemberRequiredMixin
 from apps.dashboards.service import log_activity
-from apps.attendance.models import format_minutes
 from apps.dsr.duration import MESSAGE, format_hm, parse_hours
 from apps.dsr.forms import DSREntryForm
 from apps.dsr.models import DSREntry
-from apps.dsr.service import submission_window, suggestions
+from apps.dsr.service import log_csv, log_entries, log_range, parse_day, submission_window, suggestions, today_work
 
 User = get_user_model()
 
@@ -27,13 +26,10 @@ def _back(request, fallback):
     return redirect(safe_next(request.POST.get("next")) or fallback)
 
 
-def _parse_date(date_str, default):
-    if not date_str:
-        return default
-    try:
-        return datetime.strptime(date_str, "%Y-%m-%d").date()
-    except ValueError:
-        return default
+def _member(request, raw):
+    """The colleague named in the address, or 404 (text and huge numbers included)."""
+    pk = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 18 else 0
+    return get_object_or_404(User, pk=pk, memberships__company=request.company)
 
 
 def _is_privileged(user, company):
@@ -154,13 +150,13 @@ def _get_dsr_context(company, target_user, selected_date, is_privileged):
 class DSRSheetView(CompanyMemberRequiredMixin, View):
     def get(self, request):
         today = timezone.localdate()
-        selected_date = _parse_date(request.GET.get("date"), today)
+        selected_date = parse_day(request.GET.get("date"), today)
 
         is_privileged = _is_privileged(request.user, request.company)
 
         target_user_id = request.GET.get("user_id")
         if target_user_id and is_privileged:
-            target_user = get_object_or_404(User, pk=target_user_id, memberships__company=request.company)
+            target_user = _member(request, target_user_id)
         else:
             target_user = request.user
 
@@ -277,13 +273,13 @@ class DSREntryDeleteView(CompanyMemberRequiredMixin, View):
 class DSREntryAddView(CompanyMemberRequiredMixin, View):
     def post(self, request):
         today = timezone.localdate()
-        target_date = _parse_date(request.GET.get("date") or request.POST.get("date"), today)
+        target_date = parse_day(request.GET.get("date") or request.POST.get("date"), today)
 
         is_privileged = _is_privileged(request.user, request.company)
 
         target_user_id = request.GET.get("user_id") or request.POST.get("user_id")
         if target_user_id and is_privileged:
-            target_user = get_object_or_404(User, pk=target_user_id, memberships__company=request.company)
+            target_user = _member(request, target_user_id)
         else:
             target_user = request.user
 
@@ -348,11 +344,11 @@ class DSRSuggestionAddView(CompanyMemberRequiredMixin, View):
 
     def post(self, request):
         today = timezone.localdate()
-        target_date = _parse_date(request.GET.get("date") or request.POST.get("date"), today)
+        target_date = parse_day(request.GET.get("date") or request.POST.get("date"), today)
         is_privileged = _is_privileged(request.user, request.company)
         target_user_id = request.GET.get("user_id") or request.POST.get("user_id")
         if target_user_id and is_privileged:
-            target_user = get_object_or_404(User, pk=target_user_id, memberships__company=request.company)
+            target_user = _member(request, target_user_id)
         else:
             target_user = request.user
 
@@ -424,52 +420,21 @@ class DSRLogView(CompanyMemberRequiredMixin, View):
     def get(self, request):
         today = timezone.localdate()
         params = request.GET
-        rng = params.get("range", "7d")
-        one_day = _parse_date(params.get("date"), None)
-        span_from, span_to = _parse_date(params.get("from"), None), _parse_date(params.get("to"), None)
-        if one_day:
-            start = end = min(one_day, today)
-            rng = "day"
-        elif span_from or span_to:
-            end = min(span_to or today, today)
-            start = min(span_from or end - timedelta(days=29), today)  # the future is closed to everyone
-            if start > end:
-                start, end = end, start
-            start = max(start, end - timedelta(days=365))
-            rng = "custom"
-        else:
-            start, end = {
-                "today": (today, today),
-                "yesterday": (today - timedelta(days=1),) * 2,
-                "30d": (today - timedelta(days=29), today),
-            }.get(rng, (today - timedelta(days=6), today))
-            if rng not in ("today", "yesterday", "30d"):
-                rng = "7d"
+        rng, start, end = log_range(params, today)
         privileged = _is_privileged(request.user, request.company)
         who = params.get("user_id", "")
         everyone = privileged and who == "all"
         if privileged and who and who != "all":
-            target = get_object_or_404(User, pk=who, memberships__company=request.company)
+            target = _member(request, who)
         else:
             target = request.user
-        qs = DSREntry.objects.filter(company=request.company, date__gte=start, date__lte=end).select_related("user", "product", "ticket", "ticket__product")
-        if not everyone:
-            qs = qs.filter(user=target)
         q = (params.get("q") or "").strip()
-        if q:
-            from django.db.models import Q
-
-            qs = qs.filter(Q(task_name__icontains=q) | Q(notes__icontains=q) | Q(product__name__icontains=q))
+        qs = log_entries(request.company, None if everyone else target, start, end, q)
         total_rows = qs.count()
-        entries = list(qs.order_by("-date", "user__username", "-created_at")[: self.MAX_ROWS])
+        entries = list(qs[: self.MAX_ROWS])
 
         if params.get("export") == "csv":
-            from apps.core.csvx import csv_response
-
-            return csv_response(
-                f"dsr-{start}-to-{end}.csv", ["Date", "Employee", "Task", "Project", "Category", "Hours", "Status", "Notes"],
-                [[e.date.isoformat(), e.user.get_full_name() or e.user.username, e.task_name, e.product.name if e.product else "", e.get_category_display(), e.hours_spent, e.get_status_display(), e.notes] for e in entries],
-            )
+            return log_csv(entries, start, end)
 
         days, lines = {}, []
         for e in entries:
@@ -507,32 +472,8 @@ class DSRLogView(CompanyMemberRequiredMixin, View):
             "categories": DSREntry.Category.choices, "statuses": DSREntry.Status.choices,
             "waiting": waiting,
             "work_suggestions": suggestions(request.company, target, today) if can_log_here and rng in ("today", "7d", "30d", "yesterday") else [],
-            "today_work": None if everyone else _today_work(request.company, target, today),
+            "today_work": None if everyone else today_work(request.company, target, today),
         })
-
-
-def _today_work(company, person, today):
-    """How much of today's time at work has gone into the DSR.
-
-    Time at work is today's punches (less the scheduled break, as everywhere else). With no punch yet it is compared
-    with a full working day instead, and says so.
-    """
-    from apps.attendance.models import AttendanceRecord
-    from apps.attendance.service import net_minutes_for, shift_for
-
-    shift = shift_for(company)
-    record = AttendanceRecord.objects.filter(company=company, user=person, date=today).first()
-    worked = net_minutes_for(record, shift) if record and record.check_in else 0
-    logged_hours = DSREntry.objects.filter(company=company, user=person, date=today).aggregate(t=Sum("hours_spent"))["t"] or Decimal("0")
-    logged = int(round(logged_hours * 60))
-    basis, basis_minutes = ("worked today", worked) if worked else ("in a full day", shift.worked_minutes_per_day)
-    percent = min(100, int(logged * 100 / basis_minutes)) if basis_minutes else 0
-    left = max(0, basis_minutes - logged)
-    return {
-        "logged": format_minutes(logged), "basis": format_minutes(basis_minutes), "basis_word": basis, "percent": percent,
-        "left": format_minutes(left), "on_clock": bool(record and record.is_open_today), "no_punch": not worked,
-        "state": "ok" if percent >= 90 else "mid" if percent >= 50 else "low",
-    }
 
 
 def _elapsed(e):
@@ -551,7 +492,7 @@ class DSRSuggestionAddAllView(CompanyMemberRequiredMixin, View):
         today = timezone.localdate()
         privileged = _is_privileged(request.user, request.company)
         who = request.GET.get("user_id") or request.POST.get("user_id")
-        target = get_object_or_404(User, pk=who, memberships__company=request.company) if who and privileged else request.user
+        target = _member(request, who) if who and privileged else request.user
         ok, reason = submission_window(today, privileged)
         if not ok:
             messages.error(request, reason)

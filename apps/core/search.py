@@ -29,7 +29,7 @@ MIN_QUERY = 2
 
 def _pages(request):
     """(label, url, keywords, admin_only) for every place worth jumping to."""
-    from apps.leave.views import is_approver
+    from apps.leave.service import is_approver
 
     is_admin = request.company_role in ("owner", "admin")
     approver = is_admin or is_approver(request.user, request.company)
@@ -204,7 +204,7 @@ def search(request, query):
     from apps.feedback.models import Survey
     from apps.ingestion.models import Feedback
     from apps.leave.models import LeaveRequest
-    from apps.leave.views import is_approver
+    from apps.leave.service import is_approver
 
     feedback_items = [
         {

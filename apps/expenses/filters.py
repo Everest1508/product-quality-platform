@@ -12,11 +12,16 @@ from apps.payroll.service import cycle_bounds
 MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 
 
+YEARS = range(1970, 9001)  # the ends of the calendar overflow the pay cycle maths
+
+
 def cycle_key(day):
     """The pay cycle a date falls in, named by the month it ends in (26 Oct -> 2026-10).
 
     The books run 27th to 26th, so 27 Oct already belongs to November's cycle.
     """
+    # clamped: one row saved with such a date must not stop the whole list from opening
+    day = min(max(day, date(YEARS[0], 1, 1)), date(YEARS[-1], 1, 1))
     return f"{cycle_bounds(day)[1]:%Y-%m}"
 
 
@@ -24,6 +29,11 @@ def cycle_range(key):
     """(first day, last day) of the cycle `key` names."""
     y, m = key.split("-")
     return cycle_bounds(date(int(y), int(m), 1))
+
+
+def row_id(raw):
+    """A database id typed into an address, or None."""
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 18 else None
 
 
 class Filters:
@@ -34,11 +44,12 @@ class Filters:
         month = params.get("month")
         if month is None:
             month = cycle_key(timezone.localdate())
-        self.month = month if MONTH.match(month or "") else "all"
+        match = MONTH.match(month or "")
+        self.month = month if match and int(match[1]) in YEARS else "all"
         cat = params.get("category", "")
         self.category = cat if cat in Expense.Category.values else ""
         paid = params.get("paid_by", "")
-        self.paid_by = int(paid) if paid.isdigit() else None
+        self.paid_by = row_id(paid)
         self.q = (params.get("q") or "").strip()[:100]
 
     def apply(self, qs):

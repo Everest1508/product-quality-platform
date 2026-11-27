@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from apps.core import kudos
 from apps.dashboards import todos as todo_service
 from apps.dashboards.service import get_personal_dashboard_data
-from apps.dsr.views import _today_work
+from apps.dsr.service import today_work
 from apps.tickets.service import display_name
 from apps.webapi.base import CompanyAPIView
 from apps.webapi.tickets import ERRORS, NamedSerializer, PersonSerializer, TicketItemSerializer
@@ -211,7 +211,7 @@ class HomeView(CompanyAPIView):
                 "check_out": record.check_out if record else None,
                 "on_time_streak": kudos.on_time_streak(request.company, request.user),
             },
-            "dsr_today": _today_work(request.company, request.user, timezone.localdate()),
+            "dsr_today": today_work(request.company, request.user, timezone.localdate()),
             "dsr_nudge": data["dsr_nudge"],
             "week": {"total": data["chart_week_total"], "target": data["chart_week_target"], "days": data["chart_week"]},
             "my_tickets": data["my_tickets"],

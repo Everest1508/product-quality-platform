@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django import forms
@@ -48,6 +49,12 @@ class ExpenseForm(forms.Form):
         else:
             data["category_other"] = ""
         return data
+
+    def clean_date(self):
+        day = self.cleaned_data["date"]
+        if not date(2000, 1, 1) <= day <= timezone.localdate() + timedelta(days=366):
+            raise forms.ValidationError("Use a date between 2000 and one year from now.")
+        return day
 
     def __init__(self, *args, company, user, **kwargs):
         super().__init__(*args, **kwargs)

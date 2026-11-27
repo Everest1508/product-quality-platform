@@ -38,7 +38,7 @@ class DashboardView(CompanyMemberRequiredMixin, View):
         hour = timezone.localtime().hour
         from apps.core import kudos
 
-        from apps.dsr.views import _today_work
+        from apps.dsr.service import today_work
 
         todos = todo_service.sorted_todos(request.user)
         data["todos"] = todos
@@ -46,7 +46,7 @@ class DashboardView(CompanyMemberRequiredMixin, View):
         data["todo_done"] = sum(t.done for t in todos)
         data["priority_choices"] = [(str(v), label) for v, label in Todo.Priority.choices]
 
-        data["dsr_today"] = _today_work(request.company, request.user, timezone.localdate())
+        data["dsr_today"] = today_work(request.company, request.user, timezone.localdate())
         data["now"] = timezone.localtime()
         data["streak"] = kudos.on_time_streak(request.company, request.user)
         data["milestones"] = kudos.milestones(request.company, request.user)
