@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model
@@ -10,22 +10,15 @@ from django.utils.dates import WEEKDAYS, WEEKDAYS_ABBR
 from django.views import View
 
 from apps.attendance import corrections, service
-from apps.attendance.models import AttendanceCorrection, AttendanceRecord, format_minutes, punch
+from apps.attendance.models import AttendanceCorrection, AttendanceRecord, format_minutes
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
+from apps.core.ids import row_id
 from apps.core.redirects import safe_next
-from apps.dashboards.service import log_activity
-from apps.notifications import service as notifications
-from apps.notifications.models import Notification
 from apps.core.timefmt import t12
 
 User = get_user_model()
 
 PRIVILEGED_ROLES = ("owner", "admin")
-
-# One symbol map, shared by the punch panel's late-rules and the punch
-# notification's fee line, so the two cannot disagree about the currency.
-CURRENCY_SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£"}
-
 
 def _is_privileged(request):
     return request.company_role in PRIVILEGED_ROLES
@@ -44,9 +37,7 @@ def _target_user(request, queryset_user=None):
     if _is_privileged(request):
         target_id = request.GET.get("user_id") or request.POST.get("user_id")
         if target_id:
-            return get_object_or_404(
-                User, pk=target_id, memberships__company=request.company
-            )
+            return get_object_or_404(User, pk=row_id(target_id), memberships__company=request.company)
     return request.user
 
 
@@ -60,63 +51,6 @@ def _requested_other_user(request):
     if not target_id or _is_privileged(request):
         return False
     return str(target_id) != str(request.user.pk)
-
-
-def annotate_effective(record, shift):
-    """Attach the capped hours a day counts for, for a template.
-
-    `effective_formatted` is not a model property on purpose: the cap needs the
-    company's `WorkShift`, and looking that up per record would be a query per
-    row in a list. It is attached to the instance so the partials can keep
-    iterating plain records.
-    """
-    record.effective_minutes = service.net_minutes_for(record, shift)
-    record.effective_formatted = format_minutes(record.effective_minutes)
-    return record
-
-
-def _punch_notification_body(record, action, company):
-    """The line under a punch notification's title.
-
-    Everything here is derived from the same calls the punch panel and the
-    payslip use (`late_penalty_for`, work hours, `unclosed_days`), so a
-    notification can never quote a different number from either of them.
-    """
-    shift = service.shift_for(company)
-    off = shift.is_weekly_off(record.date)
-    if action == "checked_in":
-        if off:
-            return "Weekly off: no shift start, lateness or late fee today."
-        penalty = service.late_penalty_for(record, shift)
-        if penalty:
-            if penalty["band"] == "half_day":
-                return (
-                    f"{penalty['late_minutes']} min late — counts as a half day "
-                    f"on this cycle's payslip."
-                )
-            symbol = CURRENCY_SYMBOLS.get(
-                shift.penalty_currency, shift.penalty_currency + " "
-            )
-            return f"{penalty['late_minutes']} min late — {symbol}{penalty['amount']} late fee."
-        return f"On time for the {t12(shift.start_time)} shift."
-
-    # Check-out: the day's tally, and a nudge when earlier days are still open.
-    # Net of the break, the same figure the home chart and the history show.
-    net = service.net_minutes_for(record, shift)
-    body = f"{format_minutes(net)} worked today"
-    target = shift.worked_minutes_per_day
-    delta = net - target
-    # No target on a weekly off, so no day to be short of.
-    if delta and not off:
-        body += (
-            f" · {format_minutes(abs(delta))} "
-            f"{'over' if delta > 0 else 'short of'} a full {format_minutes(target)} day"
-        )
-    open_days = service.unclosed_days(company, record.user)
-    if open_days:
-        plural = "" if len(open_days) == 1 else "s"
-        body += f" · {len(open_days)} earlier day{plural} still unclosed"
-    return body
 
 
 def _punch_context(request, record, message="", person=None):
@@ -169,8 +103,7 @@ def _punch_context(request, record, message="", person=None):
     # A full day is `worked_minutes_per_day` of work plus the unpaid break, which is
     # exactly the span `service.net_minutes_for` needs before it counts a day as
     # complete. The countdown runs to that moment, measured from the actual check-in.
-    day_total = timedelta(minutes=target + shift.break_minutes)
-    day_end = record.check_in + day_total if record and record.check_in else None
+    day_end = service.day_end_for(record, shift)
     remaining = max(0, int((day_end - timezone.now()).total_seconds())) if day_end else 0
 
     return {
@@ -188,7 +121,7 @@ def _punch_context(request, record, message="", person=None):
         "worked_delta": worked - target if worked and not is_off else 0,
         "worked_delta_formatted": format_minutes(abs(worked - target)) if worked and not is_off else "",
         "now_label": f"{now:%I:%M %p}".lstrip("0"),
-        "week": _week_strip(request, owner, shift),
+        "week": service.week_strip(request.company, owner, shift),
         "today_record": record,
         "shift": shift,
         "is_open": bool(record and record.is_open),
@@ -207,7 +140,7 @@ def _punch_context(request, record, message="", person=None):
             "majorEnd": shift.major_band_end_minutes,
             "minorAmt": f"{shift.minor_penalty:,.0f}",
             "majorAmt": f"{shift.major_penalty:,.0f}",
-            "symbol": CURRENCY_SYMBOLS.get(shift.penalty_currency, shift.penalty_currency + " "),
+            "symbol": service.CURRENCY_SYMBOLS.get(shift.penalty_currency, shift.penalty_currency + " "),
             "onTimeBy": f"{(shift_start + timedelta(minutes=shift.grace_minutes)):%I:%M %p}".lstrip("0"),
         },
         "starts_in_minutes": starts_in if starts_in > 0 and not is_off else None,
@@ -219,75 +152,6 @@ def _punch_context(request, record, message="", person=None):
         # Set when the panel belongs to somebody else: the button would punch the
         # viewer, so the state row is suppressed and only the warning remains.
         "punch_readonly": False,
-    }
-
-
-def _month_summary(records, shift, first, last, today, holidays=None, on_leave=None):
-    """Numbers and a day-by-day strip for the month being viewed.
-
-    Hours come from `effective_minutes` (set by `annotate_effective`), so an
-    unclosed day counts the same capped amount here as on the timesheet.
-    `on_leave` is the owner's approved-leave dates from `approved_leave_map`;
-    without them an approved leave day fell through to "no punch", disagreeing
-    with the week strip and the timesheet month grid.
-    """
-    scheduled = max(1, shift.worked_minutes_per_day)
-    by_day = {r.date: r for r in records}
-    total = 0
-    present = 0
-    for r in records:
-        mins = getattr(r, "effective_minutes", 0)
-        r.day_pct = min(100, round(100 * mins / scheduled))
-        if r.check_in:
-            present += 1
-            total += mins
-
-    holidays = holidays or {}
-    on_leave = on_leave or set()
-    cells = []
-    day = first
-    while day <= last:
-        rec = by_day.get(day)
-        # Leave wins over "no punch" (and over a weekend), matching the week
-        # strip's order: a day the company has already paid for is not a day
-        # the employee failed to clock in for.
-        if day in on_leave:
-            state, note, pct = "leave", "on approved leave", 0
-        elif rec is not None and rec.check_in:
-            mins = getattr(rec, "effective_minutes", 0)
-            if rec.is_stale:
-                state, note = "stale", "no check-out"
-            elif rec.is_open and day == today:
-                state, note = "open", "on the clock"
-            elif mins >= 0.9 * scheduled:
-                state, note = "full", format_minutes(mins)
-            else:
-                state, note = "part", format_minutes(mins)
-            pct = min(100, round(100 * mins / scheduled))
-        elif day > today:
-            state, note, pct = "future", "", 0
-        elif day in holidays:
-            state, note, pct = "rest", f"holiday: {holidays[day]}", 0
-        elif shift.is_weekly_off(day):
-            state, note, pct = "rest", "weekly off", 0
-        else:
-            state, note, pct = "none", "no punch", 0
-        cells.append({
-            "day": day.day, "state": state, "pct": pct, "is_today": day == today,
-            "title": f"{day:%a, %b} {day.day}" + (f": {note}" if note else ""),
-        })
-        day += timedelta(days=1)
-
-    return {
-        "month_total_formatted": format_minutes(total),
-        "month_average_formatted": format_minutes(total // present) if present else "–",
-        "month_present_days": present,
-        "month_cells": cells,
-        "month_counts": {
-            state: sum(1 for c in cells if c["state"] == state)
-            for state in ("full", "part", "open", "stale", "leave", "none")
-        },
-        "month_leading_blanks": first.weekday(),
     }
 
 
@@ -315,16 +179,16 @@ class MyAttendanceView(CompanyMemberRequiredMixin, View):
 
         shift = service.shift_for(request.company)
         for record in month_records:
-            annotate_effective(record, shift)
+            service.annotate_effective(record, shift)
         # The "Today" stat reads `effective_formatted`, which was never set on
         # today's record, so it showed nothing while someone was on the clock.
         if today_record is not None:
-            annotate_effective(today_record, shift)
+            service.annotate_effective(today_record, shift)
 
         prev_year, prev_month = service.month_shift(year, month, -1)
         next_year, next_month = service.month_shift(year, month, 1)
 
-        month_summary = _month_summary(
+        month_summary = service.month_summary(
             month_records, shift, first, last, today,
             holidays=service.holiday_names(request.company, first, last),
             on_leave=service.approved_leave_map(request.company, first, last).get(user.pk, set()),
@@ -373,63 +237,8 @@ class AttendancePunchView(CompanyMemberRequiredMixin, View):
     """POST to toggle check-in / check-out for the signed-in employee."""
 
     def post(self, request):
-        record, action = punch(
-            company=request.company,
-            user=request.user,
-            notes=request.POST.get("notes", "")[:255],
-        )
+        record, action, message = service.record_punch(request.company, request.user, request.POST.get("notes", ""))
 
-        if action == "checked_in":
-            log_activity(
-                request.company,
-                "attendance_checked_in",
-                f"{request.user.get_full_name() or request.user.username} checked in",
-                description=timezone.localtime(record.check_in).strftime("%I:%M %p") if record.check_in else "",
-                actor=request.user,
-                target_content_type="attendance_record",
-                target_object_id=record.pk,
-                metadata={"date": record.date.isoformat()},
-            )
-            local_in = timezone.localtime(record.check_in)
-            message = f"Checked in at {local_in.strftime('%I:%M %p')}."
-            shift = service.shift_for(request.company)
-            early = (
-                shift.start_time.hour * 60 + shift.start_time.minute
-                - (local_in.hour * 60 + local_in.minute)
-            )
-            if early > 0 and not shift.is_weekly_off(record.date):
-                message += " " + service.early_line(early, record.date)
-        elif action == "checked_out":
-            log_activity(
-                request.company,
-                "attendance_checked_out",
-                f"{request.user.get_full_name() or request.user.username} checked out",
-                description=f"{format_minutes(service.net_minutes_for(record, service.shift_for(request.company)))} worked",
-                actor=request.user,
-                target_content_type="attendance_record",
-                target_object_id=record.pk,
-                metadata={
-                    "date": record.date.isoformat(),
-                    "worked_minutes": record.worked_minutes,
-                },
-            )
-            message = f"Checked out. {format_minutes(service.net_minutes_for(record, service.shift_for(request.company)))} logged today."
-        elif action == "too_soon":
-            message = "You just checked in. Give it a minute before checking out."
-        else:
-            message = "You have already checked in and out for today."
-
-        if action in ("checked_in", "checked_out"):
-            # The actor is deliberately None: notify() skips the person who caused
-            # an event, but a punch is exactly what they want a receipt for.
-            notifications.notify(
-                user=request.user,
-                company=request.company,
-                kind=Notification.Kind.SYSTEM,
-                title=message,
-                body=_punch_notification_body(record, action, request.company),
-                url="/attendance/",
-            )
         (messages.success if action in ("checked_in", "checked_out") else messages.info)(request, message)
 
         if request.headers.get("HX-Request") == "true":
@@ -445,53 +254,6 @@ class AttendancePunchView(CompanyMemberRequiredMixin, View):
 
         # The Home card posts here too and asks to come back to Home.
         return redirect(safe_next(request.POST.get("next")) or "attendance:my_attendance")
-
-
-def _week_strip(request, owner, shift):
-    """Monday to Sunday for the current week: hours worked per day, for the bars
-    under the punch panel."""
-    today = timezone.localdate()
-    monday = today - timedelta(days=today.weekday())
-    sunday = monday + timedelta(days=6)
-    records = {
-        r.date: r
-        for r in AttendanceRecord.objects.filter(
-            company=request.company, user=owner, date__gte=monday, date__lte=sunday
-        )
-    }
-    on_leave = service.approved_leave_map(request.company, monday, sunday).get(owner.pk, set())
-    holidays = service.holiday_names(request.company, monday, sunday)
-    target = max(1, shift.worked_minutes_per_day)
-    days = []
-    for offset in range(7):
-        day = monday + timedelta(days=offset)
-        record = records.get(day)
-        minutes = service.net_minutes_for(record, shift) if record and record.check_in else 0
-        if day in on_leave:
-            state = "leave"
-        elif minutes:
-            state = "worked"
-        elif day > today:
-            state = "future"
-        elif shift.is_weekly_off(day) or day in holidays:
-            state = "weekend"
-        else:
-            state = "none"
-        days.append({
-            "label": f"{day:%a}",
-            "date": day,
-            "minutes": minutes,
-            "formatted": format_minutes(minutes),
-            # Compact for the small label under each bar: "8h 49", or a dash.
-            "short": f"{minutes // 60}h {minutes % 60:02d}" if minutes else "–",
-            "pct": min(100, round(minutes / target * 100)),
-            "is_today": day == today,
-            "state": state,
-        })
-    return {
-        "days": days,
-        "total_formatted": format_minutes(sum(d["minutes"] for d in days)),
-    }
 
 
 def _last_week(company, user_ids, shift):
@@ -529,11 +291,7 @@ def _last_week(company, user_ids, shift):
 
 def _picked_day(request, today, key="date"):
     """The day asked for in ?date=, never later than today (nothing to show yet)."""
-    try:
-        day = date.fromisoformat(request.GET.get(key, ""))
-    except ValueError:
-        return today
-    return min(day, today)
+    return min(service.parse_day(request.GET.get(key)) or today, today)
 
 
 class TeamAttendanceView(CompanyAdminRequiredMixin, View):
@@ -565,35 +323,11 @@ class TeamAttendanceView(CompanyAdminRequiredMixin, View):
     def _day(self, request, today, shift):
         day = _picked_day(request, today)
         on_clock = service.get_who_is_in(request.company)
-        team = service.get_team_today(request.company, day)
+        found = service.team_day(request.company, day, shift)
+        team, holiday, is_off_day = found["rows"], found["holiday"], found["is_off_day"]
         is_today = day == today
-        # On a weekly off nobody is absent, so no one is counted as not in.
-        holiday = service.holiday_names(request.company, day, day).get(day)
-        is_off_day = shift.is_weekly_off(day) or bool(holiday)
-        target = max(1, shift.worked_minutes_per_day)
         for row in team:
             row["is_me"] = row["user"].pk == request.user.pk
-            record = row["record"]
-            if row["on_leave"]:
-                row["state"] = "leave"
-            elif record and record.is_stale:
-                row["state"] = "stale"
-            elif record and record.is_open_today:
-                row["state"] = "clock"
-            elif record and record.is_complete:
-                row["state"] = "done"
-            elif holiday:
-                row["state"] = "holiday"
-            elif is_off_day:
-                row["state"] = "off"
-            else:
-                row["state"] = "absent"
-            minutes = service.net_minutes_for(record, shift) if record and record.check_in else 0
-            row["net_formatted"] = format_minutes(minutes) if minutes else ""
-            row["progress"] = min(100, round(minutes / target * 100)) if minutes else 0
-            late = service.lateness_for(record, shift) if record and record.check_in and not is_off_day else 0
-            row["late_minutes"] = late
-            row["late_band"] = shift.band_for_late_minutes(late) if late else "on_time"
         team.sort(key=lambda row: (not row["is_me"], row["user"].username.lower()))
         me = next((row for row in team if row["is_me"]), None) if is_today else None
         return {
@@ -647,19 +381,10 @@ class WeeklyOffView(CompanyAdminRequiredMixin, View):
 
     def post(self, request):
         try:
-            days = service.set_weekly_off(request.company, request.POST.getlist("off_days"))
+            days, label = service.save_weekly_off(request.company, request.user, request.POST.getlist("off_days"))
         except ValueError as exc:
             messages.error(request, str(exc))
         else:
-            label = service.weekly_off_label(days)
-            log_activity(
-                request.company,
-                "weekly_off_changed",
-                f"Weekly off days set to {label}",
-                actor=request.user,
-                target_content_type="work_shift",
-                metadata={"days": days},
-            )
             messages.success(
                 request,
                 f"Weekly off days saved: {label}. Nobody is marked late, short or absent on them."
@@ -684,12 +409,7 @@ class TimesheetView(CompanyAdminRequiredMixin, View):
         next_year, next_month = service.month_shift(year, month, 1)
 
         if request.GET.get("export") == "csv":
-            from apps.core.csvx import csv_response
-
-            return csv_response(
-                f"attendance-{year}-{month:02d}.csv", ["Employee", "Present days", "Absent days", "Leave days", "Late days", "Open days", "Total", "Average per day"],
-                [[r["user"].get_full_name() or r["user"].username, r["present_days"], r["absent_days"], r["leave_day_count"], r["late_days"], r["open_days"], r["total_formatted"], r["avg_per_day_formatted"]] for r in rows],
-            )
+            return service.timesheet_csv(rows, year, month)
 
         company_total = sum(r["total_minutes"] for r in rows)
 
@@ -764,7 +484,7 @@ class AttendanceEditView(CompanyAdminRequiredMixin, View):
         # The page explains the cap in hours, so it needs the number the cap
         # produced -- otherwise the sentence explains a rule and quotes no
         # consequence, which is the part the admin is actually weighing.
-        annotate_effective(record, shift)
+        service.annotate_effective(record, shift)
 
         return render(request, "attendance/edit_record.html", {
             "record": record,
@@ -777,54 +497,20 @@ class AttendanceEditView(CompanyAdminRequiredMixin, View):
             AttendanceRecord, pk=pk, company=request.company
         )
 
-        check_in = request.POST.get("check_in") or ""
-        check_out = request.POST.get("check_out") or ""
-
-        parsed_in = _parse_dt(check_in)
-        parsed_out = _parse_dt(check_out)
-
-        if parsed_in and parsed_out and parsed_out < parsed_in:
-            messages.error(request, "Check-out cannot be before check-in.")
-            return redirect(
-                _safe_next(request.POST.get("next")) or "attendance:team_attendance"
-            )
-
-        if not parsed_in and record.check_in is None and request.POST:
+        parsed_in, parsed_out, problem = service.read_punches(
+            request.POST.get("check_in"), request.POST.get("check_out"))
+        if not problem and not parsed_in and record.check_in is None and request.POST:
             # A form submitted with both boxes empty would silently wipe a day
             # that never existed. Say so instead of storing an empty row.
-            messages.error(request, "Enter at least a check-in time.")
-            return redirect(
-                _safe_next(request.POST.get("next")) or "attendance:team_attendance"
-            )
-
-        problem = service.punch_problem(record.date, parsed_in, parsed_out)
+            problem = "Enter at least a check-in time."
+        problem = problem or service.edit_problem(record.date, parsed_in, parsed_out)
         if problem:
             messages.error(request, problem)
             return redirect(
                 _safe_next(request.POST.get("next")) or "attendance:team_attendance"
             )
 
-        record.check_in = parsed_in
-        record.check_out = parsed_out
-        record.notes = request.POST.get("notes", "")[:255]
-        record.is_edited = True
-        record.save()
-
-        log_activity(
-            request.company,
-            "attendance_edited",
-            f"Attendance for {record.user.get_full_name() or record.user.username} on "
-            f"{record.date.strftime('%b %d, %Y')} edited",
-            description=f"{format_minutes(service.net_minutes_for(record, service.shift_for(request.company)))}",
-            actor=request.user,
-            target_content_type="attendance_record",
-            target_object_id=record.pk,
-            metadata={
-                "date": record.date.isoformat(),
-                "check_in": record.check_in.isoformat() if record.check_in else None,
-                "check_out": record.check_out.isoformat() if record.check_out else None,
-            },
-        )
+        service.save_edit(record, request.user, parsed_in, parsed_out, request.POST.get("notes", ""))
 
         if record.is_open:
             messages.warning(
@@ -848,7 +534,7 @@ class AttendanceAddView(CompanyAdminRequiredMixin, View):
 
     def _target(self, request, user_id, day):
         user = get_object_or_404(User, pk=user_id, memberships__company=request.company)
-        if day > timezone.localdate():
+        if day > timezone.localdate() or day.year not in service.YEARS:
             raise Http404
         return user
 
@@ -865,53 +551,24 @@ class AttendanceAddView(CompanyAdminRequiredMixin, View):
     def post(self, request, user_id, day):
         user = self._target(request, user_id, day)
         back = _safe_next(request.POST.get("next")) or reverse("attendance:timesheet_detail", args=[user.pk])
-        parsed_in = _parse_dt(request.POST.get("check_in"))
-        parsed_out = _parse_dt(request.POST.get("check_out"))
+        parsed_in, parsed_out, problem = service.read_punches(
+            request.POST.get("check_in"), request.POST.get("check_out"))
         reason = (request.POST.get("notes") or "").strip()[:255]
-        problem = (
-            "Enter a check-in time." if not parsed_in
-            else "Say why you are adding this day." if not reason
-            else "Check-out cannot be before check-in." if parsed_out and parsed_out < parsed_in
-            else service.punch_problem(day, parsed_in, parsed_out)
-        )
+        problem = problem or service.add_problem(day, parsed_in, parsed_out, reason)
         if problem:
             messages.error(request, problem)
             return redirect(request.get_full_path())
-        record, created = AttendanceRecord.objects.get_or_create(
-            company=request.company, user=user, date=day,
-            defaults={"check_in": parsed_in, "check_out": parsed_out, "notes": reason, "is_edited": True},
-        )
+        record, created = service.add_day(request.company, request.user, user, day, parsed_in, parsed_out, reason)
         if not created:
             messages.error(request, "That day already has a record.")
             return redirect("attendance:attendance_edit", pk=record.pk)
         who = user.get_full_name() or user.username
-        log_activity(
-            request.company, "attendance_edited",
-            f"Attendance for {who} on {day:%b %d, %Y} added",
-            description=reason, actor=request.user,
-            target_content_type="attendance_record", target_object_id=record.pk,
-            metadata={"date": day.isoformat(), "added": True},
-        )
-        if user.pk != request.user.pk:
-            notifications.notify(
-                user=user, company=request.company, kind=Notification.Kind.CORRECTION_DECISION,
-                title=f"Your attendance for {day:%b %d} was added",
-                body=reason[:140], url=f"/attendance/?month={day:%Y-%m}", actor=request.user,
-            )
         messages.success(request, f"Added {who}'s {day:%b %d} attendance.")
         return redirect(back)
 
 
-def _parse_dt(raw):
-    return service.parse_local_dt(raw)
-
-
-
 def _day_param(raw):
-    try:
-        return date.fromisoformat((raw or "").strip())
-    except ValueError:
-        return timezone.localdate()
+    return service.parse_day(raw) or timezone.localdate()
 
 
 class CorrectionRequestView(CompanyMemberRequiredMixin, View):
@@ -937,9 +594,12 @@ class CorrectionRequestView(CompanyMemberRequiredMixin, View):
         return render(request, self.template_name, self._context(request, _day_param(request.GET.get("date"))))
 
     def post(self, request):
-        day = _day_param(request.POST.get("date"))
+        picked = service.parse_day(request.POST.get("date"))
+        day = picked or timezone.localdate()
         values = {k: request.POST.get(k, "") for k in ("check_in", "check_out", "reason", "out_next_day")}
         try:
+            if picked is None:
+                raise corrections.CorrectionError("Pick a date.")
             check_in = corrections.build_datetime(day, values["check_in"])
             check_out = corrections.build_datetime(day, values["check_out"], next_day=bool(values["out_next_day"]))
             corrections.request_correction(request.user, request.company, day, check_in, check_out, values["reason"])

@@ -242,6 +242,15 @@ class TeamEditForm(forms.Form):
 
 
 class ProfileForm(forms.ModelForm):
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip()
+        # Sign-in works by email, so taking someone else's address could lock them out. Only a change is checked:
+        # accounts that already share an address can still edit everything else.
+        if email and email.lower() != (self.instance.email or "").lower():
+            if User.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
+                raise ValidationError("A user with this email already exists.")
+        return email
+
     class Meta:
         model = User
         fields = ["first_name", "last_name", "email", "discord_id"]

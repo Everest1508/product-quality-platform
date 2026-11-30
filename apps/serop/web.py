@@ -3,9 +3,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 
 from apps.core.mixins import CompanyAdminRequiredMixin
-from apps.dashboards.service import log_activity
+from apps.serop import service
 from apps.serop.models import SeropSharedServer
-from apps.serop.views import _fernet
 
 
 class ServersView(CompanyAdminRequiredMixin, View):
@@ -22,25 +21,15 @@ class ServersView(CompanyAdminRequiredMixin, View):
     def post(self, request):
         values = {k: (request.POST.get(k) or "").strip() for k in ("name", "host", "username")}
         password = request.POST.get("password") or ""
-        missing = [label for label, key in (("name", "name"), ("host", "host"), ("username", "username")) if not values[key]]
-        if missing or not password:
-            if not password:
-                missing.append("password")
-            messages.error(request, "Fill in " + ", ".join(missing) + ".")
+        problems = service.server_problems(values, password)
+        if problems:
+            too_long = [f"{k.title()}: {v}" for k, v in problems.items() if v != "This is required."]
+            missing = [k for k, v in problems.items() if v == "This is required."]
+            messages.error(request, " ".join(too_long) or "Fill in " + ", ".join(missing) + ".")
             servers = SeropSharedServer.objects.filter(company=request.company).prefetch_related("products")
             return render(request, "serop/servers.html", {"servers": servers, "values": values}, status=400)
 
-        server = SeropSharedServer.objects.create(
-            company=request.company,
-            owner=request.user,
-            connection_type="password",
-            encrypted_password=_fernet().encrypt(password.encode()).decode(),
-            **values,
-        )
-        log_activity(
-            request.company, "server_added", f"Server '{server.name}' added",
-            actor=request.user, target_content_type="serop_server", target_object_id=server.pk,
-        )
+        server = service.add_server(request.company, request.user, values, password)
         messages.success(request, f"Server '{server.name}' added.")
         return redirect("serop_web:servers")
 
@@ -48,11 +37,6 @@ class ServersView(CompanyAdminRequiredMixin, View):
 class ServerDeleteView(CompanyAdminRequiredMixin, View):
     def post(self, request, pk):
         server = get_object_or_404(SeropSharedServer, pk=pk, company=request.company)
-        name = server.name
-        server.delete()
-        log_activity(
-            request.company, "server_removed", f"Server '{name}' removed",
-            actor=request.user, target_content_type="serop_server", target_object_id=pk,
-        )
+        name = service.remove_server(server, request.user)
         messages.success(request, f"Server '{name}' removed. Projects hosted on it no longer have a server.")
         return redirect("serop_web:servers")

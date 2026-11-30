@@ -91,6 +91,16 @@ class ProductEditForm(IconMixin, TicketKeyMixin, forms.ModelForm):
 
 
 class VersionCreateForm(forms.ModelForm):
+    def __init__(self, *args, product=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.product = product
+
+    def clean_version_string(self):
+        value = self.cleaned_data["version_string"]
+        if self.product and self.product.versions.filter(version_string=value).exists():
+            raise forms.ValidationError("This product already has that version.")
+        return value
+
     class Meta:
         model = ProductVersion
         fields = ["version_string", "is_current"]

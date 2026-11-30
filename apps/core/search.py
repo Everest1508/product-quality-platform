@@ -17,9 +17,8 @@ from django.views import View
 
 from apps.core.mixins import CompanyMemberRequiredMixin
 from apps.products.access import accessible_error_groups, accessible_products, accessible_tickets
+from apps.tickets.queries import BARE_KEY, TICKET_KEY
 
-_TICKET_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,5}?)[-\s]?0*(\d+)$")
-_BARE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,5}$")
 # Tickets are not offered in search: the board and "All tickets" are the way in. Pages
 # such as "All tickets" still show under "Go to".
 SEARCH_TICKETS = False
@@ -30,7 +29,7 @@ MIN_QUERY = 2
 
 def _pages(request):
     """(label, url, keywords, admin_only) for every place worth jumping to."""
-    from apps.leave.views import is_approver
+    from apps.leave.service import is_approver
 
     is_admin = request.company_role in ("owner", "admin")
     approver = is_admin or is_approver(request.user, request.company)
@@ -117,7 +116,7 @@ def search(request, query):
     ][: LIMITS["pages"]]
 
     if not filters and len(query) < MIN_QUERY and not query.lstrip("#").isdigit():
-        return [{"label": "Go to", "items": pages}] if pages else []
+        return [{"kind": "pages", "label": "Go to", "items": pages}] if pages else []
 
     number = query.lstrip("#")
     ticket_filter = Q()
@@ -129,10 +128,10 @@ def search(request, query):
             ticket_filter |= Q(pk=int(number))
         # AUM-14, aum14 and "aum 14" find that product's ticket number 14. A bare key
         # such as AUM lists the product's newest tickets.
-        keyed = _TICKET_KEY.match(query)
+        keyed = TICKET_KEY.match(query)
         if keyed:
             ticket_filter |= Q(product__key__iexact=keyed.group(1), number=int(keyed.group(2)))
-        elif _BARE_KEY.match(query):
+        elif BARE_KEY.match(query):
             ticket_filter |= Q(product__key__iexact=query)
     ticket_qs = accessible_tickets(user, company).filter(ticket_filter)
     if filters.get("assignee") in ("me", "@me"):
@@ -157,6 +156,7 @@ def search(request, query):
             "title": f"{t.key} {t.title}",
             "subtitle": " · ".join(x for x in (t.product.name if t.product else "", t.get_status_display()) if x),
             "snippet": why,
+            "id": t.pk,
             "url": reverse("tickets:ticket_detail", args=[t.pk]),
         })
 
@@ -182,6 +182,7 @@ def search(request, query):
                 "title": e.title[:120],
                 "subtitle": f"{e.product.name} · {e.get_status_display()} · {e.occurrence_count} times",
                 "snippet": why,
+                "id": e.pk,
                 "url": reverse("errors:error_detail", args=[e.pk]),
             })
 
@@ -191,6 +192,7 @@ def search(request, query):
             "title": p.name,
             "subtitle": "Product",
             "snippet": snippet(p.description, query) if query.lower() not in p.name.lower() else "",
+            "id": p.pk,
             "url": reverse("products:product_board", args=[p.pk]),
         }
         for p in products
@@ -202,30 +204,32 @@ def search(request, query):
     from apps.feedback.models import Survey
     from apps.ingestion.models import Feedback
     from apps.leave.models import LeaveRequest
-    from apps.leave.views import is_approver
+    from apps.leave.service import is_approver
 
     feedback_items = [
         {
             "title": (f.comment or "Feedback").strip()[:110],
             "subtitle": f"{f.product.name} · Feedback",
             "url": reverse("feedback:cs_hub"),
+            "id": f.pk,
         }
         for f in Feedback.objects.filter(company=company, product__in=scope, comment__icontains=query)
         .select_related("product")
         .order_by("-pk")[: LIMITS["feedback"]]
     ]
     survey_items = [
-        {"title": sv.name, "subtitle": "Survey", "url": reverse("feedback:survey_detail", args=[sv.pk])}
+        {"id": sv.pk, "title": sv.name, "subtitle": "Survey", "url": reverse("feedback:survey_detail", args=[sv.pk])}
         for sv in Survey.objects.filter(company=company, product__in=scope)
         .filter(Q(name__icontains=query) | Q(description__icontains=query))[: LIMITS["surveys"]]
     ]
     rule_items = [
-        {"title": r.name, "subtitle": "Automation rule", "url": reverse("automation:rule_edit", args=[r.pk])}
+        {"id": r.pk, "title": r.name, "subtitle": "Automation rule", "url": reverse("automation:rule_edit", args=[r.pk])}
         for r in AutoTicketRule.objects.filter(company=company, product__in=scope, name__icontains=query)[: LIMITS["rules"]]
     ]
     # Your own work log and leave: nobody else's, whatever their role.
     dsr_items = [
         {
+            "id": e.pk,
             "title": e.task_name[:110],
             "subtitle": f"DSR · {e.date:%b %d}",
             "url": reverse("dsr:dsr_sheet"),
@@ -236,6 +240,7 @@ def search(request, query):
     ]
     leave_items = [
         {
+            "id": r.pk,
             "title": f"{r.start_date:%b %d} – {r.end_date:%b %d} · {r.get_status_display()}",
             "subtitle": "My leave",
             "url": reverse("leave:my_leave"),
@@ -251,6 +256,7 @@ def search(request, query):
     if query and (is_admin or is_approver(user, company)):
         team_leave_items = [
             {
+                "id": r.pk,
                 "title": f"{r.user.get_full_name() or r.user.username} · {r.start_date:%b %d} – {r.end_date:%b %d}",
                 "subtitle": f"Leave · {r.get_status_display()} · {r.reason[:60]}",
                 "url": reverse("leave:approvals"),
@@ -273,6 +279,7 @@ def search(request, query):
             log_items.append({
                 "title": snippet(entry.body, query, 110) or entry.body[:110],
                 "subtitle": f"{entry.product.name} · {entry.get_kind_display()} · {entry.created_at:%b %d}",
+                "id": entry.product_id,
                 "url": reverse("products:project_lifecycle", args=[entry.product_id]),
             })
 
@@ -281,7 +288,7 @@ def search(request, query):
         from apps.notifications.models import Notification
 
         notification_items = [
-            {"title": n.title[:110], "subtitle": f"Notification · {n.created_at:%b %d}", "url": n.url or reverse("notifications:list")}
+            {"id": n.pk, "title": n.title[:110], "subtitle": f"Notification · {n.created_at:%b %d}", "url": n.url or reverse("notifications:list")}
             for n in Notification.objects.filter(user=user, company=company)
             .filter(Q(title__icontains=query) | Q(body__icontains=query))
             .order_by("-created_at")[: LIMITS["notifications"]]
@@ -305,6 +312,7 @@ def search(request, query):
             expense_items.append({
                 "title": f"{e.category_label} · {format_paise(e.amount_paise)}",
                 "subtitle": f"Expense · {e.paid_by.get_full_name() or e.paid_by.username} paid · {e.date:%b %d}",
+                "id": e.pk,
                 "url": reverse("expenses:expense_edit", args=[e.pk]),
             })
         for c in (
@@ -316,6 +324,7 @@ def search(request, query):
             correction_items.append({
                 "title": f"{c.user.get_full_name() or c.user.username} · {c.date:%b %d}",
                 "subtitle": f"Correction · {c.get_status_display()} · {c.reason[:60]}",
+                "id": c.pk,
                 "url": reverse("attendance:corrections"),
             })
 
@@ -332,6 +341,7 @@ def search(request, query):
             {
                 "title": u.get_full_name() or u.username,
                 "subtitle": f"@{u.username} · attendance",
+                "id": u.pk,
                 "url": f"{reverse('attendance:my_attendance')}?user_id={u.pk}",
             }
             for u in people
@@ -359,7 +369,7 @@ def search(request, query):
         if not wanted(name) or (not query and name not in ("tickets", "errors")):
             continue
         if items:
-            groups.append({"label": label, "items": items})
+            groups.append({"kind": name, "label": label, "items": items})
     return groups
 
 

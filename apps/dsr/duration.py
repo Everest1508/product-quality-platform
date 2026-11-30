@@ -5,7 +5,7 @@ A bare number is hours (what the field has always meant); `45m`, `1h 30m`,
 easy to test and reuse from the API, the forms and the template filter.
 """
 import re
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 MESSAGE = "Use a time like 1h 30m, 45m or 1.5"
 
@@ -37,7 +37,10 @@ def parse_hours(text):
         hours = (_d(m.group(1)) if m.group(1) else 0) + (_d(m.group(2)) / 60 if m.group(2) else 0)
     else:
         raise ValueError(MESSAGE)
-    return Decimal(hours).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    try:
+        return Decimal(hours).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except InvalidOperation:  # too many digits to be a time
+        raise ValueError(MESSAGE)
 
 
 def format_hm(hours):

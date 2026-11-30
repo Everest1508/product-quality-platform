@@ -1,9 +1,6 @@
-import re
-from datetime import timedelta
-
 from django.contrib import messages
 from apps.core.pagination import paginate
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -11,24 +8,17 @@ from django.utils import timezone
 from django.views import View
 
 from apps.core.context_processors import _attach_product_counts
+from apps.core.ids import row_id
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
 from apps.dashboards.service import log_activity
+from apps.feedback import service as feedback_service
+from apps.errors import queries as error_queries
+from apps.products import queries, service
 from apps.products.access import accessible_products, require_product_access
 from apps.products.forms import ProductCreateForm, ProductEditForm, VersionCreateForm
-from apps.products.models import APIKey, Product, ProductAccess, ProductVersion
-from apps.products.webhook import notify_ticket_created
+from apps.products.models import APIKey, Product, ProductVersion
+from apps.tickets import service as ticket_service
 from apps.serop.models import SeropSharedServer
-from apps.core.timefmt import t12
-
-
-PRODUCT_SORT_MAP = {
-    "name": "name",
-    "-name": "-name",
-    "created": "created_at",
-    "-created": "-created_at",
-    "versions": "version_count",
-    "-versions": "-version_count",
-}
 
 
 class ProductListView(CompanyMemberRequiredMixin, View):
@@ -36,44 +26,20 @@ class ProductListView(CompanyMemberRequiredMixin, View):
         qs = accessible_products(request.user, request.company)
 
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(name__icontains=search)
-
         sort = request.GET.get("sort", "name")
-        if sort in ("versions", "-versions"):
-            qs = qs.annotate(version_count=Count("versions"))
-        order = PRODUCT_SORT_MAP.get(sort, "name")
-        qs = qs.order_by(order)
+        qs = queries.filter_and_sort(request, qs)
 
         page = paginate(request, qs)
 
         from apps.dashboards.service import _build_product_cards
-        from apps.ingestion.models import ErrorOccurrence
 
         # Cards for everything the person can open, so the tiles above the list
         # are the whole workspace and not just the page being shown.
         all_ids = list(accessible_products(request.user, request.company).values_list("pk", flat=True))
         cards_by_id = {c["product"].pk: c for c in _build_product_cards(request.company, all_ids)}
-        summary = {
-            "products": len(all_ids),
-            "open_errors": sum(c["open_errors"] for c in cards_by_id.values()),
-            "open_tickets": sum(c["open_tickets"] for c in cards_by_id.values()),
-            "attention": sum(1 for c in cards_by_id.values() if c["health"] != "healthy"),
-        }
+        summary = queries.summary(list(cards_by_id.values()))
 
-        today = timezone.localdate()
-        since = today - timedelta(days=6)
-        daily = {}
-        page_ids = [p.pk for p in page.object_list]
-        for pid, day, n in (
-            ErrorOccurrence.objects.filter(
-                company=request.company, error_group__product_id__in=page_ids, created_at__date__gte=since
-            )
-            .values_list("error_group__product_id", "created_at__date")
-            .annotate(n=Count("pk"))
-            .order_by()
-        ):
-            daily[(pid, day)] = n
+        daily = queries.daily_errors(request.company, [p.pk for p in page.object_list])
 
         for p in page.object_list:
             p.card_data = cards_by_id.get(p.pk, {
@@ -82,7 +48,7 @@ class ProductListView(CompanyMemberRequiredMixin, View):
             })
             p.version_cnt = getattr(p, "version_count", p.versions.count())
             p.api_key_cnt = p.api_keys.count()
-            series = [daily.get((p.pk, since + timedelta(days=i)), 0) for i in range(7)]
+            series = daily[p.pk]
             peak = max(series) or 1
             p.spark = [max(8, round(n * 100 / peak)) if n else 4 for n in series]
             p.week_errors = sum(series)
@@ -106,28 +72,19 @@ class ProductListView(CompanyMemberRequiredMixin, View):
         })
 
 
-def _process_form_milestones(product, request_post):
-    titles = request_post.getlist("milestone_title")
-    dates = request_post.getlist("milestone_date")
-    if not titles or not dates:
-        return
+def _form_milestones(post):
+    """[(title, date)] from the create and edit forms' repeated rows."""
     from datetime import datetime
-    from apps.products.models import ProductMilestone
-    for idx, (title, target_date_str) in enumerate(zip(titles, dates), 1):
-        t = title.strip()
-        if t and target_date_str:
+
+    out = []
+    for title, raw in zip(post.getlist("milestone_title"), post.getlist("milestone_date")):
+        if title.strip() and raw:
             try:
-                dt = datetime.strptime(target_date_str, "%Y-%m-%d").date()
+                day = datetime.strptime(raw, "%Y-%m-%d").date()
             except ValueError:
-                dt = timezone.localdate()
-            ProductMilestone.objects.create(
-                company=product.company,
-                product=product,
-                title=t,
-                target_date=dt,
-                order=idx,
-                status=ProductMilestone.Status.UPCOMING,
-            )
+                day = timezone.localdate()
+            out.append((title.strip(), day))
+    return out
 
 
 class ProductKeySuggestView(CompanyAdminRequiredMixin, View):
@@ -157,16 +114,7 @@ class ProductCreateView(CompanyAdminRequiredMixin, View):
     def post(self, request):
         form = ProductCreateForm(request.POST, company=request.company)
         if form.is_valid():
-            product = form.save()
-            _process_form_milestones(product, request.POST)
-            log_activity(
-                request.company, "product_created",
-                f"Product '{product.name}' created",
-                description=product.description[:200],
-                actor=request.user,
-                target_content_type="product",
-                target_object_id=product.pk,
-            )
+            product = service.create_product(form, request.user, _form_milestones(request.POST))
             messages.success(request, f"Product '{product.name}' created.")
             return redirect("products:product_detail", pk=product.pk)
         return render(request, "products/product_form.html", {"form": form, "editing": False})
@@ -198,7 +146,7 @@ class ProductDetailView(CompanyMemberRequiredMixin, View):
             "versions": versions,
             "api_keys": api_keys,
             "milestones": milestones,
-            "can_manage_keys": request.company_role in KEY_MANAGER_ROLES,
+            "can_manage_keys": request.company_role in service.KEY_MANAGER_ROLES,
             "all_members": all_members,
             "allocated_ids": allocated_ids,
             "is_privileged": is_privileged,
@@ -216,8 +164,6 @@ class ProductHostingView(CompanyAdminRequiredMixin, View):
     path is held to plain absolute path characters with no `..`.
     """
 
-    PATH_RE = re.compile(r"^/[A-Za-z0-9._/@+-]*$")
-
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
@@ -225,28 +171,17 @@ class ProductHostingView(CompanyAdminRequiredMixin, View):
         server = None
         server_id = request.POST.get("server")
         if server_id:
-            server = SeropSharedServer.objects.filter(pk=server_id, company=request.company).first()
+            server = SeropSharedServer.objects.filter(pk=row_id(server_id), company=request.company).first()
             if not server:
                 messages.error(request, "That server does not exist.")
                 return redirect(f"{reverse('products:product_detail', kwargs={'pk': product.pk})}#hosting")
 
-        path = (request.POST.get("server_path") or "").strip()
-        if len(path) > 1:
-            path = path.rstrip("/")
-        if server and (not self.PATH_RE.match(path) or ".." in path.split("/") or path == "/"):
-            messages.error(request, "Give the project's directory as an absolute path, like /var/www/my-app.")
+        path = service.clean_server_path(request.POST.get("server_path"))
+        if server and service.path_problem(path):
+            messages.error(request, service.path_problem(path))
             return redirect(f"{reverse('products:product_detail', kwargs={'pk': product.pk})}#hosting")
 
-        product.server = server
-        product.server_path = path if server else ""
-        product.save(update_fields=["server", "server_path"])
-        log_activity(
-            request.company, "product_hosting_updated",
-            f"Hosting for '{product.name}' " + (f"set to {server.name}:{product.server_path}" if server else "cleared"),
-            actor=request.user,
-            target_content_type="product",
-            target_object_id=product.pk,
-        )
+        service.set_hosting(product, server, path, request.user)
         messages.success(request, "Hosting saved." if server else "Hosting cleared.")
         return redirect(f"{reverse('products:product_detail', kwargs={'pk': product.pk})}#hosting")
 
@@ -263,15 +198,7 @@ class ProductEditView(CompanyAdminRequiredMixin, View):
         require_product_access(request, product)
         form = ProductEditForm(request.POST, instance=product)
         if form.is_valid():
-            form.save()
-            _process_form_milestones(product, request.POST)
-            log_activity(
-                request.company, "product_updated",
-                f"Product '{product.name}' updated",
-                actor=request.user,
-                target_content_type="product",
-                target_object_id=product.pk,
-            )
+            service.update_product(form, request.user, _form_milestones(request.POST))
             messages.success(request, f"Product '{product.name}' updated.")
             return redirect("products:product_detail", pk=product.pk)
         return render(request, "products/product_form.html", {"form": form, "editing": True, "product": product})
@@ -282,29 +209,16 @@ class ProductDeleteView(CompanyAdminRequiredMixin, View):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         name = product.name
-        product.delete()
-        log_activity(
-            request.company, "product_deleted",
-            f"Product '{name}' deleted",
-            actor=request.user,
-            target_content_type="product",
-            target_object_id=product.pk,
-        )
+        service.delete_product(product, request.user)
         messages.success(request, f"Product '{name}' deleted.")
         return redirect("products:product_list")
-
-
-# Who may create, rotate and revoke keys. A key lets an application write into the
-# product, so it is for the people who work on it, not for viewers or support.
-KEY_MANAGER_ROLES = ("owner", "admin", "developer")
-ROTATE_GRACE = {"now": None, "1d": timedelta(days=1), "7d": timedelta(days=7)}
 
 
 def _require_key_manager(request, product):
     from django.core.exceptions import PermissionDenied
 
     require_product_access(request, product)
-    if request.company_role not in KEY_MANAGER_ROLES:
+    if request.company_role not in service.KEY_MANAGER_ROLES:
         raise PermissionDenied("Only owners, admins and developers can manage API keys.")
 
 
@@ -312,17 +226,8 @@ class APIKeyCreateView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         _require_key_manager(request, product)
-        name = (request.POST.get("name") or "").strip()[:100] or "default"
-        api_key, raw_key = APIKey.create_key(product=product, name=name)
-        log_activity(
-            request.company, "api_key_created",
-            f"API key '{name}' created for {product.name}",
-            actor=request.user,
-            target_content_type="api_key",
-            target_object_id=api_key.pk,
-            metadata={"product_id": product.pk},
-        )
-        messages.success(request, f"API key '{name}' created.")
+        api_key, raw_key = service.create_key(product, request.POST.get("name"), request.user)
+        messages.success(request, f"API key '{api_key.name}' created.")
         return render(request, "products/partials/_api_key_created.html", {
             "raw_key": raw_key,
             "api_key": api_key,
@@ -333,17 +238,7 @@ class APIKeyRevokeView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
         api_key = get_object_or_404(APIKey.objects.select_related("product"), pk=pk, product__company=request.company)
         _require_key_manager(request, api_key.product)
-        api_key.is_active = False
-        api_key.revoked_at = timezone.now()
-        api_key.save(update_fields=["is_active", "revoked_at"])
-        log_activity(
-            request.company, "api_key_revoked",
-            f"API key '{api_key.name}' revoked",
-            actor=request.user,
-            target_content_type="api_key",
-            target_object_id=api_key.pk,
-            metadata={"product_id": api_key.product_id},
-        )
+        service.revoke_key(api_key, request.user)
         messages.success(request, f"API key '{api_key.name}' revoked.")
 
         if request.headers.get("HX-Request") == "true":
@@ -363,34 +258,17 @@ class APIKeyRotateView(CompanyMemberRequiredMixin, View):
         old = get_object_or_404(APIKey.objects.select_related("product"), pk=pk, product__company=request.company)
         _require_key_manager(request, old.product)
         grace = request.POST.get("grace", "1d")
-        if grace not in ROTATE_GRACE:
+        if grace not in service.ROTATE_GRACE:
             return HttpResponseBadRequest("Unknown grace period.")
         if not old.is_usable:
             return HttpResponseBadRequest("Only a working key can be rotated.")
 
-        new_key, raw_key = APIKey.create_key(product=old.product, name=old.name)
-        now = timezone.now()
-        delta = ROTATE_GRACE[grace]
-        if delta is None:
-            old.is_active, old.revoked_at, old.expires_at = False, now, None
-        else:
-            end = now + delta
-            old.expires_at = min(old.expires_at, end) if old.expires_at else end
-        old.save(update_fields=["is_active", "revoked_at", "expires_at"])
+        new_key, raw_key = service.rotate_key(old, grace, request.user)
         messages.success(
             request,
             "Key rotated — the old key is revoked now."
-            if delta is None
+            if service.ROTATE_GRACE[grace] is None
             else f"Key rotated — the old key works until {old.expires_at:%b %d}.",
-        )
-        log_activity(
-            request.company, "api_key_rotated",
-            f"API key '{old.name}' rotated for {old.product.name}",
-            description="Old key revoked now" if delta is None else f"Old key works until {old.expires_at:%b %d}, {t12(old.expires_at)}",
-            actor=request.user,
-            target_content_type="api_key",
-            target_object_id=new_key.pk,
-            metadata={"product_id": old.product_id, "old_key_id": old.pk, "grace": grace},
         )
         return render(request, "products/partials/_api_key_created.html", {
             "raw_key": raw_key,
@@ -418,7 +296,7 @@ class ProductApiDocsView(CompanyMemberRequiredMixin, View):
             "sdk_guide": docs.sdk_guide(request.build_absolute_uri("/")),
             "sdk_check": docs.SDK_CHECK,
             "keys": product.api_keys.all(),
-            "can_manage_keys": request.company_role in KEY_MANAGER_ROLES,
+            "can_manage_keys": request.company_role in service.KEY_MANAGER_ROLES,
         })
 
 
@@ -426,23 +304,12 @@ class VersionCreateView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
-        form = VersionCreateForm(request.POST)
+        form = VersionCreateForm(request.POST, product=product)
         if form.is_valid():
-            version = form.save(commit=False)
-            version.product = product
-            version.company = request.company
-            if version.is_current:
-                product.versions.filter(is_current=True).update(is_current=False)
-            version.save()
-            log_activity(
-                request.company, "version_added",
-                f"Version '{version.version_string}' added to {product.name}",
-                actor=request.user,
-                target_content_type="version",
-                target_object_id=version.pk,
-                metadata={"product_id": product.pk, "is_current": version.is_current},
-            )
+            version = service.add_version(form, product, request.user)
             messages.success(request, f"Version '{version.version_string}' added.")
+        else:
+            messages.error(request, " ".join(e for errors in form.errors.values() for e in errors))
 
         if request.headers.get("HX-Request") == "true":
             versions = product.versions.all()
@@ -456,15 +323,7 @@ class VersionDeleteView(CompanyMemberRequiredMixin, View):
         require_product_access(request, product)
         version = get_object_or_404(product.versions, pk=version_pk)
         version_string = version.version_string
-        version.delete()
-        log_activity(
-            request.company, "version_removed",
-            f"Version '{version_string}' removed from {product.name}",
-            actor=request.user,
-            target_content_type="version",
-            target_object_id=version_pk,
-            metadata={"product_id": product.pk},
-        )
+        service.delete_version(version, product, request.user)
         messages.success(request, f"Version '{version_string}' deleted.")
 
         if request.headers.get("HX-Request") == "true":
@@ -482,26 +341,18 @@ class ProductErrorListView(CompanyMemberRequiredMixin, View):
         _attach_product_counts(product)
         qs = product.error_groups.all()
 
+        qs = error_queries.sort_errors(request, error_queries.apply_error_filters(request, qs))
         status = request.GET.get("status")
-        if status:
-            qs = qs.filter(status=status)
         severity = request.GET.get("severity")
-        if severity:
-            qs = qs.filter(severity=severity)
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(title__icontains=search)
-
         sort = request.GET.get("sort", "-last_seen")
-        sort_map = {"last_seen": "last_seen", "-last_seen": "-last_seen", "severity": "severity", "-severity": "-severity", "count": "occurrence_count", "-count": "-occurrence_count", "title": "title", "-title": "-title"}
-        qs = qs.order_by(sort_map.get(sort, "-last_seen"))
 
         page = paginate(request, qs)
         from apps.errors import trends
         page.object_list = trends.attach_trends(page.object_list)
         from apps.notifications import reads
         page.object_list = reads.flag(page.object_list, request.user, "error")
-        open_count = qs.exclude(status__in=("resolved", "ignored")).count()
+        open_count = qs.exclude(status__in=error_queries.OPEN_EXCLUDED).count()
 
         if request.headers.get("HX-Request") == "true":
             return render(request, "products/partials/_product_error_list_body.html", {"page": page, "open_count": open_count})
@@ -559,7 +410,7 @@ class ProductTicketListView(CompanyMemberRequiredMixin, View):
     def get(self, request, pk):
         from apps.products.access import product_users
         from apps.tickets.models import Ticket
-        from apps.tickets.views import apply_ticket_filters, sort_tickets
+        from apps.tickets.queries import apply_ticket_filters, filter_status, sort_tickets
 
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
@@ -568,8 +419,7 @@ class ProductTicketListView(CompanyMemberRequiredMixin, View):
         qs = product.tickets.select_related("assigned_to", "created_by").prefetch_related("assignees")
         qs, ctx = apply_ticket_filters(request, qs)
         status = request.GET.get("status")
-        if status:
-            qs = qs.filter(status=status)
+        qs = filter_status(request, qs)
         qs = sort_tickets(request, qs, default=("-created_at",))
 
         page = paginate(request, qs)
@@ -594,7 +444,7 @@ class ProductTicketKanbanView(CompanyMemberRequiredMixin, View):
     def get(self, request, pk):
         from apps.products.access import product_users
         from apps.tickets.models import Ticket
-        from apps.tickets.views import apply_ticket_filters, sort_tickets
+        from apps.tickets.queries import apply_ticket_filters, filter_status, sort_tickets
 
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
@@ -642,22 +492,8 @@ class ProductTicketCreateView(CompanyMemberRequiredMixin, View):
         form = TicketCreateForm(request.POST, company=request.company, product=product, user=request.user)
         if form.is_valid():
             ticket = form.save(commit=False)
-            ticket.company = request.company
-            ticket.created_by = request.user
             ticket.product = product
-            ticket.source = "manual"
-            ticket.save()
-            ticket.set_assignees(form.cleaned_data["assignees"], actor=request.user)
-            notify_ticket_created(ticket)
-            log_activity(
-                request.company, "ticket_created",
-                f"Ticket {ticket.key} created",
-                description=ticket.title,
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket.pk,
-                metadata={"product_id": product.pk},
-            )
+            ticket_service.create_ticket(ticket, request.company, request.user, form.cleaned_data["assignees"])
             messages.success(request, f"Ticket {ticket.key} created.")
             return redirect("products:product_ticket_detail", pk=product.pk, ticket_pk=ticket.pk)
         from apps.tickets.forms import error_summary
@@ -667,35 +503,13 @@ class ProductTicketCreateView(CompanyMemberRequiredMixin, View):
 
 class ProductTicketBulkDeleteView(CompanyMemberRequiredMixin, View):
     def post(self, request, pk):
-        from apps.tickets.models import Ticket
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         ticket_ids = request.POST.getlist("ticket_ids[]")
         if not ticket_ids:
             return JsonResponse({"error": "No tickets selected."}, status=400)
-        deleted = 0
-        for tid in ticket_ids:
-            try:
-                ticket = Ticket.objects.get(pk=tid, company=request.company, product=product)
-            except (Ticket.DoesNotExist, ValueError):
-                continue
-            if request.company_role not in ("owner", "admin") and ticket.created_by != request.user:
-                continue
-            ticket_id = ticket.pk
-            ticket_key = ticket.key
-            title = ticket.title
-            ticket.delete()
-            log_activity(
-                request.company, "ticket_deleted",
-                f"Ticket {ticket_key} deleted",
-                description=title,
-                actor=request.user,
-                target_content_type="ticket",
-                target_object_id=ticket_id,
-                metadata={"product_id": product.pk},
-            )
-            deleted += 1
-        return JsonResponse({"deleted": deleted})
+        return JsonResponse({"deleted": ticket_service.delete_many(
+            ticket_ids, request.company, request.user, request.company_role, product=product)})
 
 
 class ProductTicketDetailView(CompanyMemberRequiredMixin, View):
@@ -725,8 +539,7 @@ class ProductSurveyListView(CompanyMemberRequiredMixin, View):
             qs = qs.filter(name__icontains=search)
 
         sort = request.GET.get("sort", "-created")
-        sort_map = {"created": "created_at", "-created": "-created_at", "name": "name", "-name": "-name", "responses": "response_count", "-responses": "-response_count"}
-        qs = qs.order_by(sort_map.get(sort, "-created_at"))
+        qs = feedback_service.sort_surveys(request, qs)
 
         page = paginate(request, qs)
 
@@ -745,14 +558,14 @@ class ProductSurveyCreateView(CompanyMemberRequiredMixin, View):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.feedback.forms import SurveyCreateForm
-        form = SurveyCreateForm(company=request.company, initial={"product": product.pk})
+        form = SurveyCreateForm(company=request.company, user=request.user, initial={"product": product.pk})
         return render(request, "products/product_survey_form.html", {"form": form, "product": product})
 
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.feedback.forms import SurveyCreateForm
-        form = SurveyCreateForm(request.POST, company=request.company)
+        form = SurveyCreateForm(request.POST, company=request.company, user=request.user)
         if form.is_valid():
             survey = form.save(commit=False)
             survey.company = request.company
@@ -807,14 +620,14 @@ class ProductRuleCreateView(CompanyMemberRequiredMixin, View):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.automation.forms import AutoTicketRuleForm
-        form = AutoTicketRuleForm(company=request.company, initial={"product": product.pk})
+        form = AutoTicketRuleForm(company=request.company, user=request.user, initial={"product": product.pk})
         return render(request, "products/product_rule_form.html", {"form": form, "product": product})
 
     def post(self, request, pk):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         from apps.automation.forms import AutoTicketRuleForm
-        form = AutoTicketRuleForm(request.POST, company=request.company)
+        form = AutoTicketRuleForm(request.POST, company=request.company, user=request.user)
         if form.is_valid():
             rule = form.save(commit=False)
             rule.company = request.company
@@ -851,7 +664,7 @@ class ProductAccessAddView(CompanyMemberRequiredMixin, View):
         product = get_object_or_404(Product, pk=pk, company=request.company)
         require_product_access(request, product)
         _require_privileged(request)
-        user_id = request.POST.get("user_id")
+        user_id = row_id(request.POST.get("user_id", ""))
         if not user_id:
             messages.error(request, "No user selected.")
             return redirect("products:product_detail", pk=product.pk)
@@ -865,20 +678,7 @@ class ProductAccessAddView(CompanyMemberRequiredMixin, View):
             messages.error(request, "User is not a team member.")
             return redirect("products:product_detail", pk=product.pk)
 
-        obj, created = ProductAccess.objects.get_or_create(
-            product=product,
-            user=target_user,
-            company=request.company,
-        )
-        if created:
-            log_activity(
-                request.company, "access_granted",
-                f"{target_user.username} granted access to {product.name}",
-                actor=request.user,
-                target_content_type="product_access",
-                target_object_id=obj.pk,
-                metadata={"product_id": product.pk, "user_id": target_user.pk},
-            )
+        if service.grant_access(product, target_user, request.user):
             messages.success(request, f"{target_user.username} now has access to {product.name}.")
         else:
             messages.info(request, f"{target_user.username} already has access.")
@@ -904,17 +704,7 @@ class ProductAccessRemoveView(CompanyMemberRequiredMixin, View):
         from django.contrib.auth import get_user_model
         user_pk = int(user_pk)
         target_user = get_object_or_404(get_user_model(), pk=user_pk)
-        ProductAccess.objects.filter(
-            product=product, user_id=user_pk, company=request.company
-        ).delete()
-        log_activity(
-            request.company, "access_revoked",
-            f"{target_user.username} access to {product.name} removed",
-            actor=request.user,
-            target_content_type="product_access",
-            target_object_id=None,
-            metadata={"product_id": product.pk, "user_id": user_pk},
-        )
+        service.revoke_access(product, target_user, request.user)
         messages.success(request, "Access removed.")
 
         if request.headers.get("HX-Request") == "true":
@@ -949,23 +739,8 @@ class ProductMilestoneAddView(CompanyMemberRequiredMixin, View):
                 target_date = timezone.localdate()
                 order_num = 1
 
-            from apps.products.models import ProductMilestone
-            ProductMilestone.objects.create(
-                company=request.company,
-                product=product,
-                title=title,
-                target_date=target_date,
-                order=order_num,
-                status=ProductMilestone.Status.UPCOMING,
-            )
+            service.add_milestone(product, request.user, title, target_date, order_num)
             messages.success(request, f"Milestone '{title}' added to flowchart.")
-            log_activity(
-                request.company, "milestone_added",
-                f"Milestone '{title}' added to {product.name}",
-                description=f"Target date {target_date:%b %d, %Y}",
-                actor=request.user,
-                metadata={"product_id": product.pk, "title": title, "target_date": target_date.isoformat()},
-            )
 
         if request.headers.get("HX-Request") == "true":
             return render(request, "products/partials/_milestone_tree.html", {
@@ -980,35 +755,10 @@ class ProductMilestoneToggleView(CompanyMemberRequiredMixin, View):
         from apps.products.models import ProductMilestone
         milestone = get_object_or_404(ProductMilestone, pk=pk, company=request.company)
         require_product_access(request, milestone.product)
-        from_status = milestone.status
-
-        if milestone.status == ProductMilestone.Status.UPCOMING:
-            milestone.status = ProductMilestone.Status.IN_PROGRESS
-        elif milestone.status == ProductMilestone.Status.IN_PROGRESS:
-            milestone.status = ProductMilestone.Status.COMPLETED
-            milestone.completed_at = timezone.now()
-        elif milestone.status == ProductMilestone.Status.OVERDUE:
-            milestone.status = ProductMilestone.Status.COMPLETED
-            milestone.completed_at = timezone.now()
-        else:
-            milestone.status = ProductMilestone.Status.UPCOMING
-            milestone.completed_at = None
-
-        milestone.save()
+        service.toggle_milestone(milestone, request.user)
         messages.success(
             request,
             f"\"{milestone.title}\" is now {milestone.get_status_display().lower()}.",
-        )
-        log_activity(
-            request.company, "milestone_toggled",
-            f"Milestone '{milestone.title}' is now {milestone.get_status_display().lower()}",
-            description=f"{ProductMilestone.Status(from_status).label} → {milestone.get_status_display()}",
-            actor=request.user,
-            metadata={
-                "product_id": milestone.product_id,
-                "from": from_status,
-                "to": milestone.status,
-            },
         )
 
         if request.headers.get("HX-Request") == "true":
@@ -1026,14 +776,8 @@ class ProductMilestoneDeleteView(CompanyMemberRequiredMixin, View):
         require_product_access(request, milestone.product)
         product = milestone.product
         title = milestone.title
-        milestone.delete()
+        service.delete_milestone(milestone, request.user)
         messages.success(request, f"Milestone \"{title}\" deleted.")
-        log_activity(
-            request.company, "milestone_deleted",
-            f"Milestone \"{title}\" removed from {product.name}",
-            actor=request.user,
-            metadata={"product_id": product.pk, "title": title},
-        )
 
         if request.headers.get("HX-Request") == "true":
             return render(request, "products/partials/_milestone_tree.html", {

@@ -1,3 +1,4 @@
+import csv
 import io
 
 from django.contrib.auth import get_user_model
@@ -6,6 +7,7 @@ from django.urls import reverse
 from openpyxl import load_workbook
 
 from apps.accounts.models import Company, Membership
+from apps.leads.models import Lead
 from apps.products.models import Product
 from apps.tickets.models import Ticket
 
@@ -58,3 +60,21 @@ class ReportsTest(TestCase):
         r = self.client.get(reverse("reports:run", args=["ticket-ageing"]) + "?export=csv")
         self.assertIn("as-of-", r["Content-Disposition"])
         self.assertIn("Open tickets", r.content.decode("utf-8-sig"))
+
+    def test_lead_reports_follow_the_lead_stages(self):
+        for status in Lead.Status.values:
+            Lead.objects.create(company=self.company, full_name=status, details="x", need="App", status=status)
+        self.login(self.owner)
+
+        def run(key):
+            r = self.client.get(reverse("reports:run", args=[key]) + "?export=csv")
+            self.assertEqual(r.status_code, 200, key)
+            rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+            return [dict(zip(rows[0], row)) for row in rows[1:]]
+
+        funnel = run("lead-funnel")[0]
+        self.assertEqual([funnel[label] for label in Lead.Status.labels], ["1"] * len(Lead.Status.labels))
+        self.assertEqual((funnel["Leads"], funnel["Won %"]), ("6", "16.7"))
+        self.assertEqual(sorted(r["Lead"] for r in run("lead-stale")),
+                         sorted(set(Lead.Status.values) - {"won", "lost"}))
+        self.assertEqual((run("lead-demand")[0]["Won"], run("lead-demand")[0]["Leads"]), ("1", "6"))

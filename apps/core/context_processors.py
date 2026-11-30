@@ -74,40 +74,14 @@ def workspace_context(request):
 
     company = getattr(request, "company", None)
     if company is not None:
-        try:
-            from apps.ingestion.models import ErrorGroup
-            from apps.products.access import accessible_products
-            from apps.tickets.models import Ticket
+        from apps.appauth.access import is_platform_admin
 
-            products = accessible_products(request.user, company)
+        ctx["platform_admin"] = is_platform_admin(request.user, company, request.company_role)
+        try:
             from apps.notifications import reads
 
-            ctx["nav_open_tickets"] = reads.unread(
-                Ticket.objects.filter(company=company, product__in=products)
-                .exclude(status__in=["resolved", "closed"]),
-                request.user, "ticket",
-            ).count()
-            ctx["nav_open_errors"] = reads.unread(
-                ErrorGroup.objects.filter(company=company, product__in=products)
-                .exclude(status__in=["resolved", "ignored"]),
-                request.user, "error",
-            ).count()
-            from apps.notifications.models import Notification
-
-            ctx["nav_unread_notifications"] = Notification.objects.filter(
-                user=request.user, company=company, read_at__isnull=True
-            ).count()
-            if request.company_role in ("owner", "admin"):
-                from apps.attendance.models import AttendanceCorrection
-
-                ctx["nav_pending_corrections"] = AttendanceCorrection.objects.filter(
-                    company=company, status="pending"
-                ).count()
-                from apps.notifications.models import Notification
-
-                ctx["nav_new_leads"] = Notification.objects.filter(
-                    user=request.user, company=company, kind="lead", read_at__isnull=True
-                ).count()
+            counts = reads.badges(request.user, company, request.company_role)
+            ctx.update({f"nav_{name}": count for name, count in counts.items()})
         except Exception:
             pass
 

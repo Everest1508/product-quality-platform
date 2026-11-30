@@ -3,12 +3,31 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 
+from apps.accounts.models import Membership
 from apps.attendance.models import WEEKEND, weekly_off_for
+from apps.dashboards.service import log_activity
 from apps.leave.models import LeavePolicy, LeaveRequest
+from apps.notifications import service as notifications
+from apps.notifications.models import Notification
 
 HALF_DAY = Decimal("0.5")
+MAX_AHEAD_DAYS = 5 * 366  # days are counted one by one, so a date like 9999 must be refused before counting
+
+
+def too_far(end_date):
+    return end_date > timezone.localdate() + timedelta(days=MAX_AHEAD_DAYS)
+
+
+def selected_year(raw):
+    try:
+        year = int(raw)
+    except (TypeError, ValueError):
+        return timezone.localdate().year
+    return year if 1970 <= year <= 9000 else timezone.localdate().year
 
 
 def format_days(value):
@@ -437,6 +456,8 @@ def validate_and_split(
     today = timezone.localdate()
     if start_date < today:
         raise ValidationError("Leave cannot start in the past.")
+    if too_far(end_date):
+        raise ValidationError("Leave can be booked up to five years ahead.")
 
     if is_half_day:
         if start_date != end_date:
@@ -557,6 +578,16 @@ def clash_sentence(clash):
     )
 
 
+def parse_month(raw):
+    """(year, month) from YYYY-MM, else this month."""
+    parts = (raw or "").strip().split("-")
+    if (len(parts) == 2 and all(p.isascii() and p.isdigit() and len(p) <= 4 for p in parts)
+            and 1 <= int(parts[1]) <= 12 and 1900 <= int(parts[0]) <= 2200):
+        return int(parts[0]), int(parts[1])
+    today = timezone.localdate()
+    return today.year, today.month
+
+
 def month_calendar(company, year, month, show_types=False):
     """Weeks (Monday first) for a month: holidays and who is off each day.
 
@@ -614,3 +645,139 @@ def month_calendar(company, year, month, show_types=False):
         weeks.append(week)
     agenda = [d for w in weeks for d in w if d["in_month"] and (d["entries"] or d["holiday"])]
     return {"weeks": weeks, "agenda": agenda, "first": first, "last": last, "team": team_size(company)}
+
+
+# ── Who may decide, and every change with its side effects. Shared by the HTML pages and the web API. ──
+
+def is_approver(user, company):
+    """Company-level approver: the flag, or an owner/admin who already has
+    the final say over the workspace."""
+    membership = Membership.objects.filter(user=user, company=company).first()
+    if not membership:
+        return False
+    return membership.is_leave_approver or membership.role in (
+        Membership.Role.OWNER,
+        Membership.Role.ADMIN,
+    )
+
+
+def _approvers(company):
+    """Everyone who can decide leave: owners, admins and flagged approvers."""
+    return [
+        m.user
+        for m in Membership.objects.filter(company=company)
+        .filter(Q(is_leave_approver=True) | Q(role__in=[Membership.Role.OWNER, Membership.Role.ADMIN]))
+        .select_related("user")
+    ]
+
+
+def _name(user):
+    return user.get_full_name() or user.username
+
+
+def _log(leave, actor, event, title, description="", metadata=None):
+    log_activity(leave.company, event, title, description=description, actor=actor,
+                 target_content_type="leave_request", target_object_id=leave.pk, metadata=metadata)
+
+
+def announce_request(leave):
+    """Log a new request and tell the approvers, with who else is off."""
+    who = _name(leave.user)
+    _log(
+        leave, leave.user, "leave_requested", f"{who} applied for {leave.policy.name} leave",
+        description=f"{leave.span_label} · {leave.days_label}",
+        metadata={
+            "policy": leave.policy.name,
+            "start_date": leave.start_date.isoformat(),
+            "end_date": leave.end_date.isoformat(),
+            "days": str(leave.days),
+        },
+    )
+    clash = clash_for(leave.company, leave.user, leave.start_date, leave.end_date, exclude_pk=leave.pk)
+    body = f"{leave.span_label} · {leave.days_label}. {clash_sentence(clash)}".strip()
+    notifications.notify_many(
+        _approvers(leave.company),
+        company=leave.company,
+        kind=Notification.Kind.LEAVE_REQUEST,
+        title=f"{who} asked for {leave.policy.name} leave",
+        body=body,
+        url=reverse("leave:approvals"),
+        actor=leave.user,
+    )
+
+
+def withdraw(leave, actor):
+    leave.status = LeaveRequest.Status.CANCELLED
+    leave.decided_at = timezone.now()
+    leave.decided_by = actor
+    leave.save(update_fields=["status", "decided_at", "decided_by", "updated_at"])
+    _log(leave, actor, "leave_cancelled", f"{_name(leave.user)} withdrew a {leave.policy.name} leave request",
+         description=leave.span_label)
+
+
+def reject(leave, actor, note):
+    """A rejection has no paid/unpaid split to record, and no date rules: a request whose date has passed
+    must still be closable."""
+    leave.status = LeaveRequest.Status.REJECTED
+    leave.decision_note = (note or "").strip()
+    leave.decided_by = actor
+    leave.decided_at = timezone.now()
+    leave.save(update_fields=["status", "decided_by", "decided_at", "decision_note", "updated_at"])
+    _after_decision(leave, actor, "leave_rejected", "rejected")
+
+
+def approve(leave, actor, cleaned):
+    """`cleaned` is a valid `LeaveDecisionForm.cleaned_data`: the approver may change the dates and the split."""
+    leave.start_date = cleaned["start_date"]
+    leave.end_date = cleaned["end_date"]
+    leave.is_half_day = cleaned.get("is_half_day", False)
+    leave.days = cleaned["days"]
+    leave.paid_days = cleaned["paid_days"]
+    leave.unpaid_days = cleaned["unpaid_days"]
+    leave.split_mode = cleaned.get("split_mode") or LeaveRequest.SplitMode.AUTO
+    leave.status = LeaveRequest.Status.APPROVED
+    leave.decided_by = actor
+    leave.decided_at = timezone.now()
+    leave.decision_note = cleaned.get("note", "").strip()
+    leave.save(update_fields=["start_date", "end_date", "is_half_day", "days", "paid_days", "unpaid_days",
+                              "split_mode", "status", "decided_by", "decided_at", "decision_note", "updated_at"])
+    _after_decision(leave, actor, "leave_approved", "approved")
+
+
+def _after_decision(leave, actor, event, verb):
+    notifications.notify(
+        user=leave.user,
+        company=leave.company,
+        kind=Notification.Kind.LEAVE_DECISION,
+        title=f"Your {leave.policy.name} leave was {verb}",
+        body=(leave.decision_note or f"{leave.span_label} · {leave.days_label}")[:200],
+        url=reverse("leave:my_leave"),
+        actor=actor,
+    )
+    _log(
+        leave, actor, event, f"{leave.policy.name} leave for {_name(leave.user)} {leave.status}",
+        description=leave.span_label,
+        metadata={
+            "decided_by": actor.username,
+            "status": leave.status,
+            # The split is on the audit trail, not just the row: "approved"
+            # alone cannot answer what somebody was paid for.
+            "paid_days": str(leave.split["paid"]),
+            "unpaid_days": str(leave.split["unpaid"]),
+            "split_mode": leave.split_mode,
+        },
+    )
+
+
+def log_policy(policy, actor, created):
+    word = "created" if created else "updated"
+    description = policy.annual_limit_label if created else f"{policy.annual_limit_label} · {policy.consecutive_limit_label}"
+    log_activity(
+        policy.company, f"leave_policy_{word}", f"{policy.name} leave policy {word}", description=description,
+        actor=actor, target_content_type="leave_policy", target_object_id=policy.pk,
+        metadata={
+            "policy": policy.name,
+            "max_days_per_year": str(policy.max_days_per_year),
+            "max_consecutive_days": str(policy.max_consecutive_days),
+        },
+    )

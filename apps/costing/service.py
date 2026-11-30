@@ -4,12 +4,18 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 TWO = Decimal("0.01")
 ZERO = Decimal("0")
+# Outside this, a typed number is junk: bigger ones overflow the money maths, and one saved row like that
+# stopped the whole estimates list from opening.
+LARGEST, SMALLEST = Decimal(10) ** 10, TWO
+LARGEST_PERCENT = Decimal(100000)
+MAX_DAYS = 36500
+DAY_FIELDS = (("dedicated_days", "Dedicated days"), ("client_days", "Client days"))
 
 
 def num(value, default=ZERO):
     """A typed number as a Decimal. Commas, a rupee sign and blanks are fine; junk is `default`."""
     if isinstance(value, Decimal):
-        return value
+        return value if _usable(value) else default
     text = str(value if value is not None else "").replace(",", "").replace("₹", "").strip()
     if not text:
         return default
@@ -17,7 +23,11 @@ def num(value, default=ZERO):
         d = Decimal(text)
     except InvalidOperation:
         return default
-    return d if d.is_finite() else default
+    return d if _usable(d) else default
+
+
+def _usable(d):
+    return d.is_finite() and (d == 0 or SMALLEST <= abs(d) <= LARGEST)
 
 
 def pos(value, default=ZERO):
@@ -54,6 +64,44 @@ def office_hours(company):
 
     per_day = Decimal(shift_for(company).worked_minutes_per_day) / 60
     return (per_day * 30).quantize(TWO), per_day.quantize(TWO)
+
+
+def day_problems(inputs):
+    """The two day counts are stored as whole numbers: {field: message} for any that is not one."""
+    problems = {}
+    for field, label in DAY_FIELDS:
+        raw = str(inputs.get(field, "")).strip()
+        if not (raw.isascii() and raw.isdigit() and len(raw) <= 6 and int(raw) <= MAX_DAYS):
+            problems[field] = f"{label} must be a whole number from 0 to {MAX_DAYS}."
+    return problems
+
+
+def for_company(company, inputs):
+    """`compute` with the company's own office hours."""
+    hpm, hpd = office_hours(company)
+    return compute({**inputs, "hours_per_month": hpm, "hours_per_day": hpd})
+
+
+def figures(company, estimates):
+    """One row per estimate: our cost, the quoted price, what we actually got and the gap."""
+    out = []
+    for e in estimates:
+        r = for_company(company, e.inputs())
+        out.append({
+            "e": e, "cost": r["total"], "price": r["quoted"], "profit": r["quoted_profit"],
+            "margin": r["quoted_margin"], "has_actual": r["has_actual"],
+            "actual": r.get("actual"), "diff": r.get("actual_minus_quoted"),
+            "search": f"{e.name} {e.client_name}".lower(),
+        })
+    return out
+
+
+def duplicate(estimate, actor):
+    estimate.pk, estimate.id = None, None
+    estimate.name = f"{estimate.name} (copy)"[:200]
+    estimate.created_by = actor
+    estimate.save()
+    return estimate
 
 
 def clean_rows(people, others):
@@ -108,7 +156,7 @@ def compute(i):
     extra = sum((pos(r["amount"]) for r in others), ZERO)
     total = labour + rent + ai + extra
 
-    pct = pos(i.get("margin_percent"))
+    pct = min(pos(i.get("margin_percent")), LARGEST_PERCENT)
     mode = "margin" if i.get("margin_mode") == "margin" else "markup"
     if mode == "margin":
         pct = min(pct, Decimal("99.99"))

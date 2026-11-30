@@ -1,15 +1,15 @@
 import json
 import time
 
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.db import connection
 from django.shortcuts import redirect
 
-from apps.accounts.access import NO_WORKSPACE_MESSAGE, has_no_workspace
+from apps.accounts.access import NO_WORKSPACE_MESSAGE, has_no_workspace, pick_membership
 from apps.accounts.models import Membership
 from apps.core.templatetags.toast_tags import TOAST_TAGS
+from apps.webapi import WEB_API_PREFIX
 
 
 class ServerTimingMiddleware:
@@ -58,19 +58,20 @@ class CurrentCompanyMiddleware:
                 .filter(user=request.user)
             )
             if memberships:
-                active_id = request.session.get(settings.ACTIVE_COMPANY_SESSION_KEY)
-                membership = next(
-                    (m for m in memberships if m.company_id == active_id),
-                    memberships[0],
-                )
+                membership = pick_membership(request, memberships)
                 request.company = membership.company
                 request.company_role = membership.role
             elif has_no_workspace(request.user):
                 # Removed from their team while signed in: end the session
                 # rather than leave them in the app or offer company setup.
                 logout(request)
-                messages.error(request, NO_WORKSPACE_MESSAGE)
-                return redirect("accounts:login")
+                if request.path.startswith(WEB_API_PREFIX):
+                    # No redirect, no HTML, no queued toast: carry on signed out. The API answers 401
+                    # "no_workspace" on protected endpoints, and signing in again still works.
+                    request.removed_from_workspace = True
+                else:
+                    messages.error(request, NO_WORKSPACE_MESSAGE)
+                    return redirect("accounts:login")
 
         response = self.get_response(request)
         return response

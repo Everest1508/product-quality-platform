@@ -1,9 +1,17 @@
+from django.conf import settings
+
 from apps.accounts.models import Company, Membership
 
 NO_WORKSPACE_MESSAGE = (
     "You are not part of any workspace. "
     "If you were removed from a team, ask an owner or admin to add you back."
 )
+
+
+def pick_membership(request, memberships):
+    """The membership for the session's active workspace, else the first one. None when there are none."""
+    active_id = request.session.get(settings.ACTIVE_COMPANY_SESSION_KEY)
+    return next((m for m in memberships if m.company_id == active_id), memberships[0] if memberships else None)
 
 
 def has_no_workspace(user):

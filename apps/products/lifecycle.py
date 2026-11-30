@@ -4,6 +4,7 @@ Every way of changing a project's stage goes through `move_stage`, so the board,
 project page all log, notify and skip unused phases the same way. Nothing here edits a log entry.
 """
 
+import math
 import re
 from datetime import date, datetime
 from decimal import Decimal
@@ -13,9 +14,10 @@ from django.db import transaction
 from django.db.models.functions import Lower
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.text import slugify
 
 from apps.accounts.models import Membership
-from apps.products.models import CrunchItem, PhasePlan, PodMember, ProductAccess, ProjectLogEntry
+from apps.products.models import CrunchItem, PhasePlan, PodMember, Product, ProductAccess, ProjectLogEntry
 
 STAGES = [
     ("creation", "Creation"), ("fe", "FE"), ("be", "BE"), ("connection", "Connection"),
@@ -29,6 +31,7 @@ PRESETS = {
     "backend": ["creation", "be", "deploy", "testing", "uat", "live", "close"],
     "maintenance": ["creation", "be", "testing", "deploy", "live", "close"],
 }
+MAX_PHASE_HOURS = 100000
 WRITE_KINDS = ("update", "blocker", "decision", "correction")
 ADMIN_ROLES = (Membership.Role.OWNER, Membership.Role.ADMIN)
 _MENTION = re.compile(r"(?<![\w@.+-])@([\w.+-]{1,150})")
@@ -274,11 +277,16 @@ def save_plan(product, *, user, start=None, end=None, tech_stack=None, srs=None,
         s, e = _parse_date(row.get("start"), f"{LABELS[key]} start"), _parse_date(row.get("end"), f"{LABELS[key]} end")
         hours = row.get("hours")
         try:
-            hours = None if hours in (None, "") else round(float(hours), 1)
-        except (TypeError, ValueError):
+            hours = None if hours in (None, "") else float(hours)
+        except (TypeError, ValueError, OverflowError):
             raise LifecycleError(f"{LABELS[key]} hours is not a number.")
-        if hours is not None and hours < 0:
-            raise LifecycleError(f"{LABELS[key]} hours cannot be negative.")
+        if hours is not None:
+            # A number the column cannot hold is saved by SQLite and then crashes every page that reads it.
+            if not math.isfinite(hours):
+                raise LifecycleError(f"{LABELS[key]} hours is not a number.")
+            if not 0 <= hours <= MAX_PHASE_HOURS:
+                raise LifecycleError(f"{LABELS[key]} hours must be between 0 and {MAX_PHASE_HOURS}.")
+            hours = round(hours, 1)
         if s and e and e < s:
             raise LifecycleError(f"{LABELS[key]} ends before it starts.")
         for label, d in (("starts", s), ("ends", e)):
@@ -361,3 +369,31 @@ def crunch_state(item, today=None):
     if item.due_date < today:
         return "late"
     return "soon" if (item.due_date - today).days <= 3 else "open"
+
+
+@transaction.atomic
+def create_project(company, user, role, name, *, stage=None, description="", start=None, end=None, tech_stack=(), srs="",
+                   phases=None, schedule=None, lead=None, members=(), crunch=()):
+    """A new product with its plan. With no plan fields it is the board's quick add. `crunch` is [(feature, due, reason)].
+    A LifecycleError leaves nothing behind."""
+    slug = base = slugify(name) or "project"
+    n = 2
+    while Product.objects.filter(company=company, slug=slug).exists():
+        slug, n = f"{base}-{n}", n + 1
+    planned = any((start, end, tech_stack, srs, phases, schedule))
+    first = stage or next((k for k in KEYS if k in (phases or KEYS)), KEYS[0])
+    product = Product.objects.create(company=company, name=name, slug=slug, description=description[:2000],
+                                     stage=first, stage_changed_at=timezone.now())
+    if planned:
+        save_plan(product, user=user, start=start, end=end, tech_stack=list(tech_stack), srs=srs, phases=phases or KEYS,
+                  schedule=schedule or {})
+    set_team(product, lead or user, list(members), user)
+    _log(product, user, "setup", f"Project created, starting in {LABELS[first]}.")
+    for feature, due, reason in crunch:
+        if (feature or "").strip():
+            add_crunch(product, user, role, feature, due, reason)
+    from apps.dashboards.service import log_activity
+
+    log_activity(company, "product_created", f"Product '{product.name}' created", actor=user,
+                 target_content_type="product", target_object_id=product.pk)
+    return product

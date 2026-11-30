@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from apps.automation.models import AutoTicketLog, AutoTicketRule
+from apps.automation.models import MAX_WINDOW_MINUTES, AutoTicketLog, AutoTicketRule
 from apps.ingestion.models import ErrorGroup
 
 
@@ -28,7 +28,8 @@ class Command(BaseCommand):
         tickets_created = 0
 
         for rule in rules:
-            window_start = now - timedelta(minutes=rule.window_minutes)
+            # capped: one oversized row saved before the form checked must not stop every company's rules
+            window_start = now - timedelta(minutes=min(rule.window_minutes, MAX_WINDOW_MINUTES))
 
             qs = ErrorGroup.objects.filter(
                 company=rule.company,

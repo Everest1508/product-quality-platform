@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 
 from decimal import Decimal
 
@@ -147,25 +147,18 @@ def get_product_dashboard_data(company, product):
                 ((total_occurrences - critical_errors) / total_occurrences) * 100, 2
             ) if total_occurrences > 0 else 100.0
 
+    # Only rows about this product: never a fallback to other products', which the viewer may not be able to open.
+    # "product" exactly: a "product_access" row's target id is the access record, not a product.
     recent_activity = list(
         ActivityLog.objects.filter(company=company)
         .filter(
-            Q(target_content_type__contains="product", target_object_id=product.pk)
+            Q(target_content_type="product", target_object_id=product.pk)
             | Q(metadata__product_id=product.pk)
             | Q(metadata__product=product.slug)
         )
         .select_related("actor")
         .order_by("-created_at")[:10]
     )
-    if not recent_activity:
-        recent_activity = list(
-            ActivityLog.objects.filter(
-                company=company,
-                target_content_type__contains="product",
-            )
-            .select_related("actor")
-            .order_by("-created_at")[:10]
-        )
 
     return {
         "product": product,
@@ -404,6 +397,82 @@ def get_user_dashboard_data(user, company):
         data.update(get_admin_dashboard_data(company))
 
     return data
+
+
+def report_dates(params, today=None):
+    """(start, end) of the summary report from `start_date` and `end_date`; today when missing or unreadable.
+    Held between 2000 and a year ahead: the report steps day by day and back one period, past year 1 or 9999 it crashes."""
+    today = today or timezone.localdate()
+
+    def read(name):
+        try:
+            day = datetime.strptime(params.get(name) or "", "%Y-%m-%d").date()
+        except ValueError:
+            return today
+        return min(max(day, date(2000, 1, 1)), today + timedelta(days=366))
+
+    start, end = read("start_date"), read("end_date")
+    return (start, end) if start <= end else (end, start)
+
+
+SECURITY_EVENTS = ["member_joined", "member_removed", "member_role_changed", "api_key_created", "api_key_revoked",
+                   "access_granted", "access_revoked"]
+AUDIT_CATEGORIES = ("security", "issues", "finance", "attendance", "system")
+AUDIT_PRESETS = {"today": 0, "7d": 7, "30d": 30}
+
+
+def audit_log(company, params):
+    """(filtered rows, the from and to used) for the audit log page."""
+    from apps.core.ids import row_id
+    from apps.dashboards.models import ActivityLog
+
+    qs = ActivityLog.objects.filter(company=company).select_related("actor")
+    prefixes = {
+        "issues": ("ticket_", "error_"), "finance": ("payroll_", "expense_", "holiday_"),
+        "attendance": ("attendance_", "leave_"),
+        "system": ("product_", "version_", "rule_", "survey_", "project_", "lead_"),
+    }
+    exact = {"issues": "auto_ticket", "attendance": "weekly_off_changed", "system": "feedback_received"}
+    category = (params.get("category") or "").strip().lower()
+    if category == "security":
+        qs = qs.filter(event_type__in=SECURITY_EVENTS)
+    elif category in prefixes:
+        match = Q(event_type=exact[category]) if category in exact else Q()
+        for prefix in prefixes[category]:
+            match |= Q(event_type__startswith=prefix)
+        qs = qs.filter(match)
+    if params.get("type"):
+        qs = qs.filter(event_type=params["type"])
+    if params.get("actor"):
+        actor = row_id(params["actor"])
+        qs = qs.filter(actor_id=actor) if actor else qs.none()
+    start, end = params.get("from"), params.get("to")
+    preset = (params.get("preset") or "").strip().lower()
+    if preset in AUDIT_PRESETS:
+        today = timezone.localdate()
+        start, end = (today - timedelta(days=AUDIT_PRESETS[preset])).isoformat(), today.isoformat()
+    for value, lookup in ((start, "created_at__date__gte"), (end, "created_at__date__lte")):
+        try:
+            qs = qs.filter(**{lookup: datetime.strptime(value or "", "%Y-%m-%d").date()})
+        except ValueError:
+            pass
+    search = (params.get("q") or "").strip()
+    if search:
+        qs = qs.filter(Q(title__icontains=search) | Q(description__icontains=search))
+    return qs, start, end
+
+
+def audit_stats(company):
+    """The tiles: the whole workspace, whatever the filters."""
+    from apps.dashboards.models import ActivityLog
+
+    rows = ActivityLog.objects.filter(company=company)
+    return {
+        "total": rows.count(),
+        "today": rows.filter(created_at__date=timezone.localdate()).count(),
+        "actors": rows.exclude(actor=None).values("actor").distinct().count(),
+        "security": rows.filter(event_type__in=SECURITY_EVENTS).count(),
+    }
 
 
 def get_summary_report(company, start_date, end_date, user=None):

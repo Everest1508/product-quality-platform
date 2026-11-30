@@ -41,6 +41,8 @@ def build_datetime(day, clock, next_day=False):
             clock = datetime.strptime(clock.strip(), "%H:%M").time()
         except ValueError:
             raise CorrectionError("Times need the form HH:MM.")
+    if day.year not in service.YEARS:
+        raise CorrectionError("Pick a date.")
     moment = datetime.combine(day + timedelta(days=1 if next_day else 0), clock)
     return timezone.make_aware(moment, timezone.get_current_timezone())
 

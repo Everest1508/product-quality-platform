@@ -8,8 +8,8 @@ from django.utils.dates import WEEKDAYS, WEEKDAYS_ABBR
 from django.views import View
 
 from apps.attendance.service import shift_for
+from apps.core.ids import row_id
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
-from apps.dashboards.service import log_activity
 from apps.payroll import service
 from apps.payroll.forms import HolidayForm, PayrollProfileForm
 from apps.payroll.models import Holiday, Payslip, PayrollProfile, PayrollRun
@@ -52,20 +52,6 @@ def _requested_cycle(request):
         except ValueError:
             continue
     return service.last_finished_cycle(today)
-
-
-def _log(request, event, title, target, description="", metadata=None,
-         content_type="payroll_run"):
-    return log_activity(
-        request.company,
-        event,
-        title,
-        description=description,
-        actor=request.user,
-        target_content_type=content_type,
-        target_object_id=target.pk if target is not None else None,
-        metadata=metadata,
-    )
 
 
 class PayrollRunListView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
@@ -127,6 +113,10 @@ class PayrollPreviewView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
 
     def post(self, request):
         start, end = _requested_cycle(request)
+        problem = service.not_started(start, timezone.localdate())
+        if problem:
+            messages.error(request, problem)
+            return redirect("payroll:preview")
         run, created = service.generate_run(
             request.company, start, end, created_by=request.user
         )
@@ -137,62 +127,16 @@ class PayrollPreviewView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
         return redirect("payroll:run_detail", pk=run.pk)
 
 
-def _calc_lines(run, p):
-    """The arithmetic behind one stored payslip, from its own snapshot, for the popup."""
-    b = p.breakdown or {}
-    cycle = b.get("cycle_days")
-    cash = p.late_penalty or Decimal("0.00")
-    back = p.reimbursement or Decimal("0.00")
-    earned = p.gross + cash - back
-    paid_days = b.get("paid_days_of", "").split(" of ")[0] or cycle or p.working_days
-    return {
-        # Whatever was taken off, so the steps always add up to the stored payable days.
-        "late_days": Decimal(paid_days) - p.unpaid_leave_days - p.payable_days,
-        "late_count": p.late_half_days,
-        "paid_days": paid_days,
-        "monthly": b.get("monthly_salary"),
-        "cycle_days": cycle,
-        "joined_on": b.get("joined_on"),
-        "earned": earned,
-        "cash": cash,
-        "back": back,
-        "events": b.get("late_events") or [],
-        "uncapped": b.get("late_penalty_uncapped"),
-    }
-
-
 class PayrollRunDetailView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
     template_name = "payroll/run_detail.html"
     pay_section = "runs"
 
     def get(self, request, pk):
         run = get_object_or_404(PayrollRun, pk=pk, company=request.company)
-        slips = run.payslips.select_related("user").order_by("user__username")
         if request.GET.get("export") == "csv":
-            from apps.core.csvx import csv_response
-
-            return csv_response(
-                f"payroll-{run.period_start}-to-{run.period_end}.csv",
-                ["Employee", "Currency", "Monthly salary", "Working days", "Paid leave days", "Unpaid leave days", "Late half days", "Late penalty", "Payable days", "Deduction", "Expenses repaid", "Gross"],
-                [[(p.user.get_full_name() or p.user.username), p.currency, (p.breakdown or {}).get("monthly_salary", ""), p.working_days, p.paid_leave_days, p.unpaid_leave_days, p.late_half_days, p.late_penalty, p.payable_days, p.deduction, p.reimbursement, p.gross] for p in slips],
-            )
-        slips = list(slips)
-        fresh = {}
-        if not run.is_locked:
-            _, rows = service.preview(request.company, run.period_start, run.period_end)
-            fresh = {r["user"].pk: r for r in rows}
-        stale = 0
-        for p in slips:
-            p.calc = _calc_lines(run, p)
-            row = fresh.get(p.user_id)
-            # An open run is a snapshot; flag it when today's rules give other numbers.
-            p.stale = bool(fresh) and (
-                row is None
-                or (row["daily_rate"], row["payable_days"], row["deduction"], row["gross"])
-                != (p.daily_rate, p.payable_days, p.deduction, p.gross)
-            )
-            p.now = row
-            stale += p.stale
+            return service.run_csv(run)
+        slips = service.run_slips(run)
+        stale = sum(p.stale for p in slips)
         return self.page(
             request,
             {
@@ -213,16 +157,7 @@ class PayrollRunLockView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
 
     def post(self, request, pk):
         run = get_object_or_404(PayrollRun, pk=pk, company=request.company)
-        run.is_locked = not run.is_locked
-        run.save(update_fields=["is_locked"])
-        state = "locked" if run.is_locked else "unlocked"
-        _log(
-            request,
-            f"payroll_run_{state}",
-            f"Payroll run {state}: {run.label}",
-            run,
-            metadata={"is_locked": run.is_locked},
-        )
+        service.set_lock(run, not run.is_locked, request.user)
         messages.success(
             request,
             f"{run.label} {'locked' if run.is_locked else 'unlocked'}.",
@@ -240,7 +175,7 @@ class PayslipDetailView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
             pk=pk,
             company=request.company,
         )
-        return self.page(request, payslip=payslip, c=_calc_lines(payslip.run, payslip))
+        return self.page(request, payslip=payslip, c=service.calc_lines(payslip.run, payslip))
 
 
 class PayslipDeleteView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
@@ -258,9 +193,7 @@ class PayslipDeleteView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
         if run.is_locked:
             messages.error(request, f"{run.label} is locked. Unlock it before deleting a payslip.")
             return redirect("payroll:payslip", pk=slip.pk)
-        slip.delete()
-        _log(request, "payroll_payslip_deleted", f"Payslip deleted: {who}, {run.label}", run,
-             metadata={"user_id": slip.user_id})
+        service.delete_payslip(slip, request.user)
         messages.success(request, f"Deleted {who}'s payslip for {run.label}.")
         return redirect("payroll:run_detail", pk=run.pk)
 
@@ -319,7 +252,7 @@ class MyPayslipDetailView(PayrollPageMixin, CompanyMemberRequiredMixin, View):
             company=request.company,
             user=request.user,
         )
-        return self.page(request, payslip=payslip, c=_calc_lines(payslip.run, payslip))
+        return self.page(request, payslip=payslip, c=service.calc_lines(payslip.run, payslip))
 
 
 class HolidayListView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
@@ -340,17 +273,7 @@ class HolidayListView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
     def post(self, request):
         form = HolidayForm(request.POST, company=request.company)
         if form.is_valid():
-            holiday = form.save(commit=False)
-            holiday.company = request.company
-            holiday.save()
-            _log(
-                request,
-                "holiday_added",
-                f"Holiday added: {holiday.name}",
-                holiday,
-                description=str(holiday.date),
-                content_type="holiday",
-            )
+            holiday = service.add_holiday(form, request.company, request.user)
             messages.success(request, f"{holiday.name} added.")
         else:
             for error in form.errors.values():
@@ -361,19 +284,7 @@ class HolidayListView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
 class HolidayDeleteView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
     def post(self, request, pk):
         holiday = get_object_or_404(Holiday, pk=pk, company=request.company)
-        name = holiday.name
-        removed_date = holiday.date
-        pk = holiday.pk
-        holiday.delete()
-        _log(
-            request,
-            "holiday_removed",
-            f"Holiday removed: {name}",
-            None,
-            description=str(removed_date),
-            content_type="holiday",
-            metadata={"holiday_id": pk},
-        )
+        name = service.remove_holiday(holiday, request.user)
         messages.success(request, f"{name} removed.")
         return redirect("payroll:holidays")
 
@@ -492,7 +403,7 @@ class PayrollProfileListView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
         from apps.accounts.models import Membership
 
         membership = get_object_or_404(
-            Membership, pk=request.POST.get("membership"), company=request.company
+            Membership, pk=row_id(request.POST.get("membership")), company=request.company
         )
         form = PayrollProfileForm(
             request.POST, user=membership.user, company=request.company
@@ -502,38 +413,8 @@ class PayrollProfileListView(PayrollPageMixin, CompanyAdminRequiredMixin, View):
                 messages.error(request, error[0])
             return redirect("payroll:profiles")
 
-        effective_from = form.cleaned_data["effective_from"]
-        saved = PayrollProfile.objects.filter(
-            company=request.company,
-            user=membership.user,
-            effective_from=effective_from,
-        ).first()
-        if saved:
-            # Same start date: this edits that rate instead of adding one.
-            for field, value in form.cleaned_data.items():
-                setattr(saved, field, value)
-            saved.save()
-            action = "updated"
-        else:
-            saved = form.save(commit=False)
-            saved.company = request.company
-            saved.user = membership.user
-            saved.save()
-            action = "set"
+        _, action = service.save_profile(form, request.company, membership.user, request.user)
 
-        _log(
-            request,
-            "payroll_profile_saved",
-            f"Payroll {action} for {membership.user.username}",
-            saved,
-            description=(
-                f"{form.cleaned_data['monthly_salary']} per month"
-                if form.cleaned_data.get("monthly_salary")
-                else f"{form.cleaned_data['daily_rate']} per day"
-            ),
-            content_type="payroll_profile",
-            metadata={"currency": form.cleaned_data["currency"]},
-        )
         messages.success(
             request,
             f"Payroll {action} for {membership.user.username}.",

@@ -10,6 +10,213 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.101.0] "Killdeer" — 2026-11-30 · the new web app can run on its own address
+
+> In short: The new web app can now be hosted at crm.beforthtech.com and work with this server.
+
+### New
+
+- **The server now accepts the new web app's address.** People can sign in and save from crm.beforthtech.com once the web app passes its requests to this server.
+
+## [1.100.0] "Jacamar" — 2026-11-27 · what the new web app was still missing
+
+> In short: The new web app now knows what each person may do, and has the last pieces that only the website had.
+
+### New
+
+- **The new web app is told what each person may do.** It can show only the buttons that will work, and the server still checks every request.
+- **The new web app has the sidebar counts and unread marks.** You can also select tickets or errors and mark them as read.
+- **The new web app has the remaining small pieces.** These are the product's API help page, the setup guide, surveys and rules for one product, the daily quote and the DSR copy summary.
+
+### Fixed
+
+- **Marking items as read no longer fails on unusual input.** It showed an error page.
+
+## [1.99.0] "Indigobird" — 2026-11-27 · products and the rest for the new web app, and product fixes
+
+> In short: The new web app can now manage products and projects, and a few things that could break product pages are fixed.
+
+### New
+
+- **The new web app has everything for products and projects.** It can create and change products, versions, access, API keys, hosting and milestones, and run the projects board, plans, logs and Crunch items.
+- **The new web app also has the remaining pieces.** These are product dashboards, the summary report, the audit log, adding errors, first-time company setup, push notifications and the list of what is new.
+
+### Better
+
+- **Adding a version that already exists now says so.** Nothing changes until you pick another number.
+
+### Fixed
+
+- **A very large number of planned hours can no longer break the project pages.** It stopped the project and the whole projects board from opening. Hours must be between 0 and 100000.
+- **Adding a version twice no longer removes the current version.** It showed an error page.
+- **Odd values no longer cause error pages.** This covers report dates, the audit log, milestones, access, hosting and the projects board.
+
+### Security
+
+- **A product dashboard shows only that product's activity.** In some cases it also showed activity from other products.
+
+## [1.98.0] "Hammerkop" — 2026-11-27 · tighter access to app users and email settings
+
+> In short: App users, their cards and email settings are now only for the main company's admins, and the new web app can manage them along with servers.
+
+### New
+
+- **The new web app has app users, saved cards, scan quality, email settings and servers to build on.** Opening saved cards is recorded there too, just like on the website.
+
+### Better
+
+- **Server details that are too long are now refused with a clear message.** Nothing is saved until they fit.
+
+### Fixed
+
+- **A deleted app user can no longer be brought back.** Revoking and then restoring them made the account active again.
+
+### Security
+
+- **App users, saved cards, scan quality and email settings are limited to the main company.** Only its owners and admins can open them. Whoever runs the server chooses the main company.
+- **Changing the email service address now needs the key again.** The saved key is never sent to a new address.
+
+## [1.97.0] "Goshawk" — 2026-11-27 · attendance and payroll for the new web app, and pay fixes
+
+> In short: The new web app can now handle attendance and payroll, and deleting a payslip no longer loses the expenses it was repaying.
+
+### New
+
+- **The new web app has attendance and payroll to build on.** It can punch in and out, show the team and timesheets, handle corrections and run payroll. Everyone can read their own payslips.
+
+### Better
+
+- **Payslips can only be made for cycles that have started.** Salary start dates must be between 2000 and one year from now.
+- **A holiday can be added without a name.** It is called Holiday.
+
+### Fixed
+
+- **Deleting a payslip puts its expenses back to unpaid.** They stayed marked as paid, so they were never repaid.
+- **One salary with a strange date no longer breaks the payroll preview.** A start date in year 1 or 9999 stopped it from opening.
+- **An unreadable time no longer clears a day's attendance.** It now shows a message and keeps the times. Leaving both boxes empty still clears them.
+- **Unusual dates and odd addresses no longer show an error page.** This covers attendance and payroll.
+
+## [1.96.0] "Frigatebird" — 2026-11-27 · daily reports, leave and expenses for the new web app, and crash fixes
+
+> In short: The new web app can now handle daily status reports, leave and expenses, and several unusual dates and numbers no longer break these pages.
+
+### New
+
+- **The new web app has three more areas to build on.** It can manage daily status reports, leave and expenses. Expenses are for owners and admins.
+
+### Better
+
+- **Leave and expense dates have sensible limits.** Leave can be booked up to five years ahead. An expense date must be between 2000 and one year from now.
+
+### Fixed
+
+- **One expense with a strange date no longer breaks the expense list.** An expense dated in year 1 or 9999 stopped the whole list from opening.
+- **A leave request whose date has passed can be rejected.** It stayed waiting for ever.
+- **Adding a leave type with an existing name shows a message.** The page showed an error before.
+- **Unusual dates, huge numbers and odd addresses no longer show an error page.** This covers the daily report, leave and expenses.
+
+## [1.95.0] "Erne" — 2026-11-26 · leads, surveys, rules and costing for the new web app, and safety fixes
+
+> In short: The new web app can now handle leads, surveys, automation rules and cost estimates, and surveys and rules are limited to the projects each person can open.
+
+### New
+
+- **The new web app has four more areas to build on.** It can manage leads, surveys, automation rules and cost estimates. Leads and cost estimates are for owners and admins.
+
+### Better
+
+- **Rules that cover every project are now for owners and admins.** Other people choose one of their projects when they make a rule.
+
+### Fixed
+
+- **A very long rule time window no longer stops automatic tickets.** One such rule stopped the checks for every rule, so windows are now limited to one year.
+- **A very large number in a cost estimate no longer breaks the estimates list.** Numbers far outside real prices count as zero, and day counts must be whole numbers.
+- **Sorting surveys by responses works.** The page showed an error before.
+- **Surveys only accept scores on their own scale.** A one to five survey could receive a ten and change its average.
+- **Ticking an old to-do again adds it to today's DSR.** It used to change the hours on the earlier day and add nothing to today.
+
+### Security
+
+- **Surveys and rules now follow project access.** People could open, change and delete surveys and rules for projects they had no access to.
+
+## [1.94.0] "Darter" — 2026-11-26 · team, profile, to-dos and reports for the new web app, and safety fixes
+
+> In short: The new web app can now handle team, profile, to-dos and reports, and the owner's account is protected from being changed by admins.
+
+### New
+
+- **The new web app has four more areas to build on.** It can show and manage the team, your profile and your to-dos, and run and download reports. Each person only sees and changes what they are allowed to.
+
+### Better
+
+- **Sorting the team by role now goes by rank.** Owners come first, then admins, developers, support and viewers.
+
+### Fixed
+
+- **The lead reports work with today's lead stages.** The monthly funnel could not open once a lead existed, won leads were listed as waiting, and no lead counted as won.
+- **A very large time on a to-do no longer breaks the to-do list.** Times over 24 hours or unreadable ones are left out.
+- **Reports no longer crash on very old or far-off dates.** Such a date is ignored.
+
+### Security
+
+- **Admins can no longer change the owner's account.** They could lower the owner's role or change the owner's email by sending the edit directly.
+- **Nobody can change their email to another person's.** Doing so could stop that person from signing in by email.
+- **Excel report downloads keep typed text as text.** A title starting with an equals sign could run as a formula.
+
+## [1.93.0] "Cisticola" — 2026-11-26 · home, projects, errors, search and alerts for the new web app
+
+> In short: The new web app can now show the home page, projects, errors, search and notifications, and error lists sort severity from worst to mildest.
+
+### New
+
+- **The new web app has more screens to build on.** It can show your home page, projects, errors, search and notifications. It can also change an error's status, turn an error into a ticket and mark notifications read. Each person only sees what they can see today.
+
+### Fixed
+
+- **Sorting errors by severity now goes by how serious they are.** It was alphabetical, so medium and low sat in the wrong places.
+- **A broken web address no longer crashes the error list.** An unreadable project filter now shows an empty list.
+
+## [1.92.0] "Barbet" — 2026-11-26 · work on tickets from the new web app
+
+> In short: The new web app can now create and change tickets, and the current ticket edit page no longer shows people from other companies.
+
+### New
+
+- **The new web app can create and change tickets.** It covers creating, editing, deleting, comments, status, priority, who is assigned, due dates and following. History and notices work the same as on the current pages, and each person can only do what they can do today.
+
+### Fixed
+
+- **People assigned from the edit page are now told.** Adding someone while editing a ticket sends them the same notice as assigning them anywhere else.
+
+### Security
+
+- **The ticket edit page only offers people from your company.** It could list, and assign, accounts belonging to other companies. People already on a ticket stay listed.
+
+## [1.91.0] "Anhinga" — 2026-11-26 · tickets reach the new web app, and sorting makes sense
+
+> In short: The new web app can now show tickets, and on the current pages you can search by ticket name while priority and status sort in a sensible order.
+
+### New
+
+- **The new web app can show tickets.** It can list, search and filter them and open one with its history and comments. It cannot change them yet, and people see only what they can see today.
+
+### Better
+
+- **Search finds ticket names like AUM-014.** The ticket lists and boards now match the name as well as the title.
+- **Priority and status sort in a sensible order.** Priority goes from low to critical instead of by spelling, and status follows the steps from open to closed. On a product's board, the most urgent cards now come first.
+
+### Fixed
+
+- **A broken filter link no longer crashes the ticket pages.** An address with a wrong product or person in it now shows no tickets.
+
+## [1.90.0] "Zeledonia" — 2026-11-26 · the first piece of the new web app's connection
+
+> In short: The groundwork for a new, faster version of the team app is in place, starting with signing in, signing out and switching company.
+
+### New
+
+- **Sign-in for the new web app.** It uses the same email or username, the same rules and the same lock after repeated wrong passwords as today. Nothing changes on the current pages.
+
 ## [1.89.1] "Yellowlegs" — 2026-11-25 · deleted CardSnap data now erases itself
 
 > In short: When someone deletes their cloud backup or account, their cards are now erased automatically after 30 days, with nothing for the team to schedule.

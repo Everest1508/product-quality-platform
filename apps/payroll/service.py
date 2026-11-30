@@ -86,7 +86,7 @@ def cycle_from_key(key):
     try:
         year, month = (int(part) for part in key.split("-"))
         return cycle_bounds(date(year, month, 1))
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
 
 
@@ -110,7 +110,8 @@ def cycle_options(company, today, limit=24):
     ]
     runs = {r.period_end: r for r in PayrollRun.objects.filter(company=company)}
     running = cycle_bounds(today)
-    earliest = cycle_bounds(min(firsts))[0] if firsts else running[0]
+    # clamped: a salary saved with a date at the end of the calendar must not stop the preview opening
+    earliest = cycle_bounds(min(max(min(firsts), date(2000, 1, 1)), today))[0] if firsts else running[0]
     options, start = [], running[0]
     while len(options) < limit:
         s, e = cycle_bounds(start)
@@ -584,3 +585,134 @@ def _write_run(company, start, end, existing, days, rows):
             },
         )
     return run
+
+
+# ── Screen figures and every change with its side effects. Shared by the HTML pages and the web API. ──
+
+def calc_lines(run, p):
+    """The arithmetic behind one stored payslip, from its own snapshot, for the popup."""
+    b = p.breakdown or {}
+    cycle = b.get("cycle_days")
+    cash = p.late_penalty or Decimal("0.00")
+    back = p.reimbursement or Decimal("0.00")
+    earned = p.gross + cash - back
+    paid_days = b.get("paid_days_of", "").split(" of ")[0] or cycle or p.working_days
+    return {
+        # Whatever was taken off, so the steps always add up to the stored payable days.
+        "late_days": Decimal(paid_days) - p.unpaid_leave_days - p.payable_days,
+        "late_count": p.late_half_days,
+        "paid_days": paid_days,
+        "monthly": b.get("monthly_salary"),
+        "cycle_days": cycle,
+        "joined_on": b.get("joined_on"),
+        "earned": earned,
+        "cash": cash,
+        "back": back,
+        "events": b.get("late_events") or [],
+        "uncapped": b.get("late_penalty_uncapped"),
+    }
+
+
+def not_started(start, today):
+    """Why payslips cannot be made for the cycle starting on `start`, or None."""
+    return "That cycle has not started yet." if start > today else None
+
+
+def run_slips(run):
+    """The run's payslips with `calc`, and `stale`/`now` where an open run no longer matches today's rules."""
+    slips = list(run.payslips.select_related("user").order_by("user__username"))
+    fresh = {}
+    if not run.is_locked:
+        _, rows = preview(run.company, run.period_start, run.period_end)
+        fresh = {r["user"].pk: r for r in rows}
+    for p in slips:
+        p.calc = calc_lines(run, p)
+        row = fresh.get(p.user_id)
+        # An open run is a snapshot; flag it when today's rules give other numbers.
+        p.stale = bool(fresh) and (
+            row is None
+            or (row["daily_rate"], row["payable_days"], row["deduction"], row["gross"])
+            != (p.daily_rate, p.payable_days, p.deduction, p.gross)
+        )
+        p.now = row
+    return slips
+
+
+def run_csv(run):
+    from apps.core.csvx import csv_response
+
+    slips = run.payslips.select_related("user").order_by("user__username")
+    return csv_response(
+        f"payroll-{run.period_start}-to-{run.period_end}.csv",
+        ["Employee", "Currency", "Monthly salary", "Working days", "Paid leave days", "Unpaid leave days", "Late half days", "Late penalty", "Payable days", "Deduction", "Expenses repaid", "Gross"],
+        [[(p.user.get_full_name() or p.user.username), p.currency, (p.breakdown or {}).get("monthly_salary", ""), p.working_days, p.paid_leave_days, p.unpaid_leave_days, p.late_half_days, p.late_penalty, p.payable_days, p.deduction, p.reimbursement, p.gross] for p in slips],
+    )
+
+
+def _log(company, actor, event, title, target_pk, content_type="payroll_run", **kw):
+    from apps.dashboards.service import log_activity
+
+    log_activity(company, event, title, actor=actor, target_content_type=content_type,
+                 target_object_id=target_pk, **kw)
+
+
+def set_lock(run, locked, actor):
+    run.is_locked = locked
+    run.save(update_fields=["is_locked"])
+    state = "locked" if locked else "unlocked"
+    _log(run.company, actor, f"payroll_run_{state}", f"Payroll run {state}: {run.label}", run.pk,
+         metadata={"is_locked": locked})
+
+
+def delete_payslip(slip, actor):
+    """Remove a payslip from an open run (the caller refuses a locked one). Its expenses go back to unpaid,
+    or they would stay frozen as paid by a slip that no longer exists."""
+    run, who = slip.run, slip.user.get_full_name() or slip.user.username
+    user_id = slip.user_id
+    with transaction.atomic():
+        slip.delete()
+        run.expenses.filter(paid_by_id=user_id).update(paid_in_run=None)
+    _log(run.company, actor, "payroll_payslip_deleted", f"Payslip deleted: {who}, {run.label}", run.pk,
+         metadata={"user_id": user_id})
+    return who
+
+
+def add_holiday(form, company, actor):
+    """From a valid `HolidayForm`."""
+    holiday = form.save(commit=False)
+    holiday.company = company
+    holiday.save()
+    _log(company, actor, "holiday_added", f"Holiday added: {holiday.name}", holiday.pk, "holiday",
+         description=str(holiday.date))
+    return holiday
+
+
+def remove_holiday(holiday, actor):
+    name, day, pk, company = holiday.name, holiday.date, holiday.pk, holiday.company
+    holiday.delete()
+    _log(company, actor, "holiday_removed", f"Holiday removed: {name}", None, "holiday",
+         description=str(day), metadata={"holiday_id": pk})
+    return name
+
+
+def save_profile(form, company, user, actor):
+    """From a valid `PayrollProfileForm`: (profile, "set" or "updated"). The same start date edits that rate."""
+    data = form.cleaned_data
+    saved = PayrollProfile.objects.filter(company=company, user=user, effective_from=data["effective_from"]).first()
+    if saved:
+        for field, value in data.items():
+            setattr(saved, field, value)
+        saved.save()
+        action = "updated"
+    else:
+        saved = form.save(commit=False)
+        saved.company = company
+        saved.user = user
+        saved.save()
+        action = "set"
+    _log(company, actor, "payroll_profile_saved", f"Payroll {action} for {user.username}", saved.pk,
+         "payroll_profile",
+         description=(f"{data['monthly_salary']} per month" if data.get("monthly_salary")
+                      else f"{data['daily_rate']} per day"),
+         metadata={"currency": data["currency"]})
+    return saved, action

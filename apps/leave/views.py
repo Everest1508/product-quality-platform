@@ -10,28 +10,13 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 
-from apps.accounts.models import Membership
 from apps.attendance.models import weekly_off_for
 from apps.core.redirects import safe_next
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin
-from apps.dashboards.service import log_activity
 from apps.leave import service
+from apps.leave.service import is_approver
 from apps.leave.forms import LeaveDecisionForm, LeavePolicyForm, LeaveRequestForm
 from apps.leave.models import LeavePolicy, LeaveRequest
-from apps.notifications import service as notifications
-from apps.notifications.models import Notification
-
-
-def is_approver(user, company):
-    """Company-level approver: the flag, or an owner/admin who already has
-    the final say over the workspace."""
-    membership = Membership.objects.filter(user=user, company=company).first()
-    if not membership:
-        return False
-    return membership.is_leave_approver or membership.role in (
-        Membership.Role.OWNER,
-        Membership.Role.ADMIN,
-    )
 
 
 class LeaveApproverRequiredMixin(CompanyMemberRequiredMixin):
@@ -72,27 +57,6 @@ def _report_errors(request, form):
             messages.error(request, f"{label}: {error}")
 
 
-def _log(
-    request,
-    event,
-    title,
-    target,
-    description="",
-    metadata=None,
-    content_type="leave_request",
-):
-    log_activity(
-        request.company,
-        event,
-        title,
-        description=description,
-        actor=request.user,
-        target_content_type=content_type,
-        target_object_id=target.pk,
-        metadata=metadata,
-    )
-
-
 def _request_context(request, extra=None):
     today = timezone.localdate()
     context = {
@@ -103,20 +67,13 @@ def _request_context(request, extra=None):
     return context
 
 
-def _selected_year(request):
-    try:
-        return int(request.GET["year"])
-    except (KeyError, TypeError, ValueError):
-        return timezone.localdate().year
-
-
 class MyLeaveView(CompanyMemberRequiredMixin, View):
     """Balances plus this employee's own request history."""
 
     template_name = "leave/my_leave.html"
 
     def get(self, request):
-        year = _selected_year(request)
+        year = service.selected_year(request.GET.get("year"))
 
         requests = (
             LeaveRequest.objects.filter(company=request.company, user=request.user)
@@ -169,58 +126,17 @@ class LeaveApplyView(CompanyMemberRequiredMixin, View):
             if not form.is_valid():
                 return render(request, "leave/partials/_apply_form.html", context, status=400)
             leave = form.save(request.user)
-            _after_submit(request, leave)
+            service.announce_request(leave)
             context["form"] = LeaveRequestForm(company=request.company, user=request.user)
             return render(request, "leave/partials/_apply_form.html", context)
 
         if form.is_valid():
             leave = form.save(request.user)
-            _after_submit(request, leave)
+            service.announce_request(leave)
             messages.success(request, "Leave request submitted for approval.")
             return redirect("leave:my_leave")
 
         return render(request, self.template_name, context)
-
-
-def _approvers(company):
-    """Everyone who can decide leave: owners, admins and flagged approvers."""
-    from django.db.models import Q
-
-    return [
-        m.user
-        for m in Membership.objects.filter(company=company)
-        .filter(Q(is_leave_approver=True) | Q(role__in=[Membership.Role.OWNER, Membership.Role.ADMIN]))
-        .select_related("user")
-    ]
-
-
-def _after_submit(request, leave):
-    """Log a new request and tell the approvers, with who else is off."""
-    who = request.user.get_full_name() or request.user.username
-    _log(
-        request,
-        "leave_requested",
-        f"{who} applied for {leave.policy.name} leave",
-        leave,
-        description=f"{leave.span_label} · {leave.days_label}",
-        metadata={
-            "policy": leave.policy.name,
-            "start_date": leave.start_date.isoformat(),
-            "end_date": leave.end_date.isoformat(),
-            "days": str(leave.days),
-        },
-    )
-    clash = service.clash_for(request.company, request.user, leave.start_date, leave.end_date, exclude_pk=leave.pk)
-    body = f"{leave.span_label} · {leave.days_label}. {service.clash_sentence(clash)}".strip()
-    notifications.notify_many(
-        _approvers(request.company),
-        company=request.company,
-        kind=Notification.Kind.LEAVE_REQUEST,
-        title=f"{who} asked for {leave.policy.name} leave",
-        body=body,
-        url=reverse("leave:approvals"),
-        actor=request.user,
-    )
 
 
 class LeaveSplitPreviewView(CompanyMemberRequiredMixin, View):
@@ -259,6 +175,8 @@ class LeaveSplitPreviewView(CompanyMemberRequiredMixin, View):
 
         try:
             first, last = _parse_dates(start, end)
+            if service.too_far(last):
+                return panel()  # the form says why on submit
             days = Decimal("0.5") if half else service.working_days(
                 first, last, weekly_off_for(request.company)
             )
@@ -304,18 +222,7 @@ class LeaveCancelView(CompanyMemberRequiredMixin, View):
             messages.error(request, "Only a pending request can be withdrawn.")
             return redirect("leave:my_leave")
 
-        leave.status = LeaveRequest.Status.CANCELLED
-        leave.decided_at = timezone.now()
-        leave.decided_by = request.user
-        leave.save(update_fields=["status", "decided_at", "decided_by", "updated_at"])
-        _log(
-            request,
-            "leave_cancelled",
-            f"{leave.user.get_full_name() or leave.user.username} withdrew a "
-            f"{leave.policy.name} leave request",
-            leave,
-            description=leave.span_label,
-        )
+        service.withdraw(leave, request.user)
         messages.success(request, "Leave request withdrawn.")
         return redirect("leave:my_leave")
 
@@ -465,24 +372,14 @@ class LeaveDecisionView(LeaveApproverRequiredMixin, View):
             # is a stale dialog, and silently ignoring the typo would decide a
             # request the approver was looking at a different one.
             form = LeaveDecisionForm(request.POST, company=request.company, leave=leave)
-            if not form.is_valid():
-                for error in form.non_field_errors():
-                    messages.error(request, error)
+            # An unreadable date means a stale dialog, so decide nothing. The booking rules are not
+            # checked: they would stop a request whose date has passed from ever being rejected.
+            bad = [e for field in ("start_date", "end_date") for e in form.errors.get(field, [])
+                   if request.POST.get(field)]
+            if bad:
+                messages.error(request, bad[0])
                 return self._back(request)
-            leave.status = LeaveRequest.Status.REJECTED
-            leave.decision_note = form.cleaned_data.get("note", "").strip()
-            leave.decided_by = request.user
-            leave.decided_at = timezone.now()
-            leave.save(
-                update_fields=[
-                    "status",
-                    "decided_by",
-                    "decided_at",
-                    "decision_note",
-                    "updated_at",
-                ]
-            )
-            self._log_decision(request, leave, "leave_rejected", "rejected")
+            service.reject(leave, request.user, request.POST.get("note", ""))
             messages.success(request, f"Leave for {who} rejected.")
             return self._back(request)
 
@@ -497,67 +394,10 @@ class LeaveDecisionView(LeaveApproverRequiredMixin, View):
                     messages.error(request, f"{field}: {error}")
             return self._back(request)
 
-        cleaned = form.cleaned_data
-        leave.start_date = cleaned["start_date"]
-        leave.end_date = cleaned["end_date"]
-        leave.is_half_day = cleaned.get("is_half_day", False)
-        leave.days = cleaned["days"]
-        leave.paid_days = cleaned["paid_days"]
-        leave.unpaid_days = cleaned["unpaid_days"]
-        leave.split_mode = cleaned.get("split_mode") or LeaveRequest.SplitMode.AUTO
-        leave.status = LeaveRequest.Status.APPROVED
-        leave.decided_by = request.user
-        leave.decided_at = timezone.now()
-        leave.decision_note = cleaned.get("note", "").strip()
-        leave.save(
-            update_fields=[
-                "start_date",
-                "end_date",
-                "is_half_day",
-                "days",
-                "paid_days",
-                "unpaid_days",
-                "split_mode",
-                "status",
-                "decided_by",
-                "decided_at",
-                "decision_note",
-                "updated_at",
-            ]
-        )
-        self._log_decision(request, leave, "leave_approved", "approved")
+        service.approve(leave, request.user, form.cleaned_data)
         summary = f"{leave.split_label} of {leave.days_label}"
         messages.success(request, f"Leave for {who} approved — {summary}.")
         return self._back(request)
-
-    def _log_decision(self, request, leave, event, verb):
-        who = leave.user.get_full_name() or leave.user.username
-        notifications.notify(
-            user=leave.user,
-            company=request.company,
-            kind=Notification.Kind.LEAVE_DECISION,
-            title=f"Your {leave.policy.name} leave was {verb}",
-            body=(leave.decision_note or f"{leave.span_label} · {leave.days_label}")[:200],
-            url=reverse("leave:my_leave"),
-            actor=request.user,
-        )
-        _log(
-            request,
-            event,
-            f"{leave.policy.name} leave for {who} {leave.status}",
-            leave,
-            description=leave.span_label,
-            metadata={
-                "decided_by": request.user.username,
-                "status": leave.status,
-                # The split is on the audit trail, not just the row: "approved"
-                # alone cannot answer what somebody was paid for.
-                "paid_days": str(leave.split["paid"]),
-                "unpaid_days": str(leave.split["unpaid"]),
-                "split_mode": leave.split_mode,
-            },
-        )
-
 
 class LeavePolicyListView(CompanyAdminRequiredMixin, View):
     """Admin: the per-type allowance and spell cap."""
@@ -586,24 +426,10 @@ class LeavePolicyCreateView(CompanyAdminRequiredMixin, View):
     """
 
     def post(self, request):
-        form = LeavePolicyForm(request.POST)
+        form = LeavePolicyForm(request.POST, instance=LeavePolicy(company=request.company))
         if form.is_valid():
-            policy = form.save(commit=False)
-            policy.company = request.company
-            policy.save()
-            _log(
-                request,
-                "leave_policy_created",
-                f"{policy.name} leave policy created",
-                policy,
-                description=policy.annual_limit_label,
-                content_type="leave_policy",
-                metadata={
-                    "policy": policy.name,
-                    "max_days_per_year": str(policy.max_days_per_year),
-                    "max_consecutive_days": str(policy.max_consecutive_days),
-                },
-            )
+            policy = form.save()
+            service.log_policy(policy, request.user, created=True)
             messages.success(request, f"{policy.name} leave type added.")
         else:
             _report_errors(request, form)
@@ -617,19 +443,7 @@ class LeavePolicyUpdateView(CompanyAdminRequiredMixin, View):
         form = LeavePolicyForm(request.POST, instance=policy)
         if form.is_valid():
             form.save()
-            _log(
-                request,
-                "leave_policy_updated",
-                f"{policy.name} leave policy updated",
-                policy,
-                description=f"{policy.annual_limit_label} · {policy.consecutive_limit_label}",
-                content_type="leave_policy",
-                metadata={
-                    "policy": policy.name,
-                    "max_days_per_year": str(policy.max_days_per_year),
-                    "max_consecutive_days": str(policy.max_consecutive_days),
-                },
-            )
+            service.log_policy(policy, request.user, created=False)
             messages.success(request, f"{policy.name} leave policy updated.")
         else:
             _report_errors(request, form)
@@ -642,11 +456,7 @@ class LeaveCalendarView(CompanyMemberRequiredMixin, View):
 
     def get(self, request):
         today = timezone.localdate()
-        year, month = today.year, today.month
-        raw = (request.GET.get("month") or "").strip()
-        parts = raw.split("-")
-        if len(parts) == 2 and all(p.isdigit() for p in parts) and 1 <= int(parts[1]) <= 12 and 1900 <= int(parts[0]) <= 2200:
-            year, month = int(parts[0]), int(parts[1])
+        year, month = service.parse_month(request.GET.get("month"))
         cal = service.month_calendar(request.company, year, month, show_types=is_approver(request.user, request.company))
         prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
         next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)

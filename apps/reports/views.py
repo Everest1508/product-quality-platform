@@ -17,9 +17,10 @@ ROW_LIMIT = 500
 
 def _parse(raw):
     try:
-        return date.fromisoformat(raw)
+        parsed = date.fromisoformat(raw)
     except (TypeError, ValueError):
         return None
+    return parsed if 1970 <= parsed.year <= 9000 else None  # the ends of the calendar overflow
 
 
 def show(v):

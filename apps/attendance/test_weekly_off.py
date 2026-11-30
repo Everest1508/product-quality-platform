@@ -188,7 +188,7 @@ class PunchPanelTest(WeeklyOffBase):
         self.assertNotIn("Full day done at", page)
 
     def test_the_punch_notification_has_no_shift_wording_on_an_off_day(self):
-        from apps.attendance.views import _punch_notification_body as body
+        from apps.attendance.service import punch_notification_body as body
 
         sat = self.record(SATURDAY, 11, 30, out=(14, 0))
         self.assertEqual(body(sat, "checked_in", self.co), "Weekly off: no shift start, lateness or late fee today.")

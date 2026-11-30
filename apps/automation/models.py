@@ -3,6 +3,9 @@ from django.db import models
 from apps.core.models import TenantScopedModel
 
 
+MAX_WINDOW_MINUTES = 365 * 24 * 60  # a far larger window overflows the dates and stops the whole rule engine
+
+
 class AutoTicketRule(TenantScopedModel):
     class TriggerType(models.TextChoices):
         ERROR_THRESHOLD = "error_threshold", "Error Occurrence Threshold"

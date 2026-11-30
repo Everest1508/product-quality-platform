@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from django.utils import timezone
 from apps.dsr.models import DSREntry
@@ -10,6 +10,90 @@ def is_privileged(user, company):
 
     membership = Membership.objects.filter(user=user, company=company).first()
     return bool(membership and membership.role in (Membership.Role.OWNER, Membership.Role.ADMIN))
+
+
+def parse_day(raw, default):
+    """A YYYY-MM-DD from an address or body, else `default`. The ends of the calendar overflow date maths."""
+    try:
+        day = datetime.strptime(raw or "", "%Y-%m-%d").date()
+    except ValueError:
+        return default
+    return day if 1970 <= day.year <= 9000 else default
+
+
+def log_range(params, today):
+    """(name, first day, last day) for the log page: `date`, or `from`/`to` (up to a year), or a `range` preset."""
+    one_day = parse_day(params.get("date"), None)
+    if one_day:
+        return "day", min(one_day, today), min(one_day, today)
+    span_from, span_to = parse_day(params.get("from"), None), parse_day(params.get("to"), None)
+    if span_from or span_to:
+        end = min(span_to or today, today)
+        start = min(span_from or end - timedelta(days=29), today)  # the future is closed to everyone
+        if start > end:
+            start, end = end, start
+        return "custom", max(start, end - timedelta(days=365)), end
+    presets = {
+        "today": (today, today),
+        "yesterday": (today - timedelta(days=1),) * 2,
+        "30d": (today - timedelta(days=29), today),
+    }
+    name = params.get("range", "7d")
+    if name not in presets:
+        return "7d", today - timedelta(days=6), today
+    return (name, *presets[name])
+
+
+def today_work(company, person, today):
+    """How much of today's time at work has gone into the DSR.
+
+    Time at work is today's punches (less the scheduled break, as everywhere else). With no punch yet it is compared
+    with a full working day instead, and says so.
+    """
+    from django.db.models import Sum
+
+    from apps.attendance.models import AttendanceRecord, format_minutes
+    from apps.attendance.service import net_minutes_for, shift_for
+
+    shift = shift_for(company)
+    record = AttendanceRecord.objects.filter(company=company, user=person, date=today).first()
+    worked = net_minutes_for(record, shift) if record and record.check_in else 0
+    logged_hours = DSREntry.objects.filter(company=company, user=person, date=today).aggregate(t=Sum("hours_spent"))["t"] or Decimal("0")
+    logged = int(round(logged_hours * 60))
+    basis, basis_minutes = ("worked today", worked) if worked else ("in a full day", shift.worked_minutes_per_day)
+    percent = min(100, int(logged * 100 / basis_minutes)) if basis_minutes else 0
+    left = max(0, basis_minutes - logged)
+    return {
+        "logged": format_minutes(logged), "basis": format_minutes(basis_minutes), "basis_word": basis, "percent": percent,
+        "left": format_minutes(left), "on_clock": bool(record and record.is_open_today), "no_punch": not worked,
+        "state": "ok" if percent >= 90 else "mid" if percent >= 50 else "low",
+    }
+
+
+def log_entries(company, person, start, end, q=""):
+    """The log page's rows, newest day first. `person=None` is everyone: owners and admins only."""
+    from django.db.models import Q
+
+    qs = DSREntry.objects.filter(company=company, date__gte=start, date__lte=end).select_related(
+        "user", "product", "ticket", "ticket__product")
+    if person is not None:
+        qs = qs.filter(user=person)
+    q = (q or "").strip()
+    if q:
+        qs = qs.filter(Q(task_name__icontains=q) | Q(notes__icontains=q) | Q(product__name__icontains=q))
+    return qs.order_by("-date", "user__username", "-created_at")
+
+
+def log_csv(entries, start, end):
+    from apps.core.csvx import csv_response
+
+    return csv_response(
+        f"dsr-{start}-to-{end}.csv",
+        ["Date", "Employee", "Task", "Project", "Category", "Hours", "Status", "Notes"],
+        [[e.date.isoformat(), e.user.get_full_name() or e.user.username, e.task_name,
+          e.product.name if e.product else "", e.get_category_display(), e.hours_spent, e.get_status_display(),
+          e.notes] for e in entries],
+    )
 
 
 def submission_window(day, is_privileged=False):
@@ -122,7 +206,7 @@ def suggestions(company, user, day, limit=8):
     name a ticket from a product they cannot open. Tickets already logged for the
     day, by hand or automatically, are left out.
     """
-    from datetime import datetime, time
+    from datetime import time
 
     from apps.dashboards.models import ActivityLog
     from apps.products.access import accessible_tickets

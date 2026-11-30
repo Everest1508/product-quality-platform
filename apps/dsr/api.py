@@ -4,7 +4,6 @@ The CRM stays the source of truth: every rule the web sheet applies (submission
 window, hours cap, product access) is applied here by reusing the same form and
 service code. A token only works here if it was issued to client_id "dsr-mcp".
 """
-from datetime import datetime
 from decimal import Decimal
 
 from django.conf import settings
@@ -20,7 +19,7 @@ from rest_framework.views import APIView
 from apps.accounts.models import ExternalAccessToken, Membership
 from apps.dsr.forms import DSREntryForm
 from apps.dsr.models import DSREntry
-from apps.dsr.service import submission_window, suggestions
+from apps.dsr.service import parse_day, submission_window, suggestions
 from apps.dsr.views import _is_privileged
 from django.db.models import Q
 from django.utils.text import slugify
@@ -66,10 +65,8 @@ class DSRAPIView(APIView):
 def _day(raw):
     if not raw:
         return timezone.localdate(), None
-    try:
-        return datetime.strptime(raw, "%Y-%m-%d").date(), None
-    except ValueError:
-        return None, "date must be YYYY-MM-DD."
+    day = parse_day(raw, None)
+    return (day, None) if day else (None, "date must be YYYY-MM-DD.")
 
 
 def _entry(e):

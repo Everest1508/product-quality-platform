@@ -18,13 +18,43 @@ def sorted_todos(user):
     return sorted(Todo.objects.filter(user=user), key=key)
 
 
+def add(user, company, text, priority=None, due=None):
+    return Todo.objects.create(user=user, company=company, text=text, due=due,
+                               priority=priority or Todo.Priority.MEDIUM)
+
+
+def parse_time(raw):
+    """Hours for a finished to-do: None when blank, ValueError when unreadable or not a plausible day's work.
+    The column holds under 1000, and one bigger value stops every page that reads it."""
+    from apps.dsr.duration import parse_hours
+    from apps.dsr.forms import MAX_HOURS
+
+    hours = parse_hours(raw or "")
+    if hours is not None and not 0 <= hours <= MAX_HOURS:
+        raise ValueError(f"Use between 0 and {MAX_HOURS} hours.")
+    return hours
+
+
+def set_done(todo, company, done, hours=None):
+    todo.done = done
+    todo.completed_at = timezone.now() if done else None
+    if not done:
+        todo.hours_spent = None
+    elif hours is not None:
+        todo.hours_spent = hours
+    todo.save(update_fields=["done", "completed_at", "hours_spent"])
+    sync_dsr(todo, company, hours=todo.hours_spent)
+
+
 def sync_dsr(todo, company, hours=None):
-    """A finished to-do becomes today's DSR row with user-entered hours; undoing it removes the row."""
+    """A finished to-do becomes today's DSR row with user-entered hours; undoing it removes that row.
+    Rows from earlier days are closed: never changed or removed, even when the to-do is ticked again."""
     from decimal import Decimal
     from apps.dsr.models import DSREntry
 
     today = timezone.localdate()
-    rows = DSREntry.objects.filter(company=company, user=todo.user, source="todo", source_id=todo.dsr_source_id)
+    rows = DSREntry.objects.filter(company=company, user=todo.user, date=today, source="todo",
+                                   source_id=todo.dsr_source_id)
     if todo.done:
         hours_val = hours if hours is not None else (todo.hours_spent or Decimal("0.00"))
         created_str = timezone.localtime(todo.created_at).strftime("%I:%M %p").lstrip("0") if todo.created_at else ""
@@ -41,7 +71,7 @@ def sync_dsr(todo, company, hours=None):
         else:
             rows.update(hours_spent=hours_val, notes=notes)
     else:
-        rows.filter(date=today).delete()  # a past day is closed, so leave it alone
+        rows.delete()
 
 
 def notify_overdue(user, company):

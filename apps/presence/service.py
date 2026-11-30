@@ -7,13 +7,18 @@ product name: the people looking at this list may not have access to the
 product, so a name would leak what they cannot open.
 """
 
+import logging
 import re
 from datetime import timedelta
 
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.utils import timezone
 
 from apps.accounts.models import Membership
 from apps.presence.models import PresenceSession
+
+logger = logging.getLogger(__name__)
 
 # A heartbeat arrives every 25 seconds. Three missed beats and the tab is gone.
 STALE_AFTER = timedelta(seconds=75)
@@ -133,3 +138,40 @@ def snapshot_for_company_id(company_id):
 
     company = Company.objects.filter(pk=company_id).first()
     return snapshot(company) if company else []
+
+
+def beat(user, company, body):
+    """The polling fallback for the socket: record that this tab is here and return who else is."""
+    body = body if isinstance(body, dict) else {}
+    tab = "".join(ch for ch in str(body.get("tab", "")) if ch.isalnum())[:24] or "tab"
+    path = str(body.get("path", ""))[:255]
+    active = bool(body.get("active", True))
+    activity = activity_for(path)
+
+    row, created = PresenceSession.objects.get_or_create(
+        channel_name=f"http.{user.pk}.{tab}",
+        defaults={"company": company, "user": user, "path": path, "activity": activity, "is_active": active},
+    )
+    changed = created
+    if not created:
+        changed = (
+            (row.path, row.activity, row.is_active) != (path, activity, active)
+            or timezone.now() - row.last_seen > STALE_AFTER
+        )
+        row.path, row.activity, row.is_active = path, activity, active
+        row.last_seen = timezone.now()
+        row.save(update_fields=["path", "activity", "is_active", "last_seen"])
+
+    users = snapshot(company)
+    if changed:
+        # Tabs that do have a socket should hear about this one right away.
+        # Best effort: a Redis outage must not turn a recorded heartbeat into a 500.
+        try:
+            layer = get_channel_layer()
+            if layer is not None:
+                async_to_sync(layer.group_send)(
+                    f"presence_{company.pk}", {"type": "presence.changed", "users": users}
+                )
+        except Exception:
+            logger.warning("presence broadcast failed", exc_info=True)
+    return users

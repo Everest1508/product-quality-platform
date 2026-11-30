@@ -3,7 +3,6 @@ from datetime import datetime, timedelta
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from apps.core.pagination import paginate
-from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views import View
@@ -12,6 +11,9 @@ from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMix
 from apps.dashboards import quotes, todos as todo_service
 from apps.dashboards.models import ActivityLog, Todo
 from apps.dashboards.service import (
+    audit_log,
+    audit_stats,
+    report_dates,
     get_personal_dashboard_data,
     get_product_dashboard_data,
     get_summary_report,
@@ -38,7 +40,7 @@ class DashboardView(CompanyMemberRequiredMixin, View):
         hour = timezone.localtime().hour
         from apps.core import kudos
 
-        from apps.dsr.views import _today_work
+        from apps.dsr.service import today_work
 
         todos = todo_service.sorted_todos(request.user)
         data["todos"] = todos
@@ -46,7 +48,7 @@ class DashboardView(CompanyMemberRequiredMixin, View):
         data["todo_done"] = sum(t.done for t in todos)
         data["priority_choices"] = [(str(v), label) for v, label in Todo.Priority.choices]
 
-        data["dsr_today"] = _today_work(request.company, request.user, timezone.localdate())
+        data["dsr_today"] = today_work(request.company, request.user, timezone.localdate())
         data["now"] = timezone.localtime()
         data["streak"] = kudos.on_time_streak(request.company, request.user)
         data["milestones"] = kudos.milestones(request.company, request.user)
@@ -101,69 +103,12 @@ class ProductDashboardView(CompanyMemberRequiredMixin, View):
 
 class AuditLogView(CompanyAdminRequiredMixin, View):
     def get(self, request):
-        base_qs = ActivityLog.objects.filter(company=request.company)
-        qs = base_qs.select_related("actor")
-
+        qs, date_from, date_to = audit_log(request.company, request.GET)
         category = request.GET.get("category", "").strip().lower()
-        if category == "security":
-            qs = qs.filter(event_type__in=[
-                "member_joined", "member_removed", "member_role_changed",
-                "api_key_created", "api_key_revoked", "access_granted", "access_revoked",
-            ])
-        elif category == "issues":
-            qs = qs.filter(Q(event_type__startswith="ticket_") | Q(event_type__startswith="error_") | Q(event_type="auto_ticket"))
-        elif category == "finance":
-            qs = qs.filter(Q(event_type__startswith="payroll_") | Q(event_type__startswith="expense_") | Q(event_type__startswith="holiday_"))
-        elif category == "attendance":
-            qs = qs.filter(Q(event_type__startswith="attendance_") | Q(event_type__startswith="leave_") | Q(event_type="weekly_off_changed"))
-        elif category == "system":
-            qs = qs.filter(Q(event_type__startswith="product_") | Q(event_type__startswith="version_") | Q(event_type__startswith="rule_") | Q(event_type__startswith="survey_") | Q(event_type__startswith="project_") | Q(event_type__startswith="lead_") | Q(event_type="feedback_received"))
-
-        event_type = request.GET.get("type")
-        if event_type:
-            qs = qs.filter(event_type=event_type)
-
-        actor_id = request.GET.get("actor")
-        if actor_id:
-            qs = qs.filter(actor_id=actor_id)
-
         preset = request.GET.get("preset", "").strip().lower()
-        today = timezone.localdate()
-        date_from = request.GET.get("from")
-        date_to = request.GET.get("to")
-
-        if preset == "today":
-            date_from = today.isoformat()
-            date_to = today.isoformat()
-        elif preset == "7d":
-            date_from = (today - timedelta(days=7)).isoformat()
-            date_to = today.isoformat()
-        elif preset == "30d":
-            date_from = (today - timedelta(days=30)).isoformat()
-            date_to = today.isoformat()
-
-        if date_from:
-            d = _parse_date(date_from, None)
-            if d:
-                qs = qs.filter(created_at__date__gte=d)
-
-        if date_to:
-            d = _parse_date(date_to, None)
-            if d:
-                qs = qs.filter(created_at__date__lte=d)
-
+        event_type = request.GET.get("type")
+        actor_id = request.GET.get("actor")
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(Q(title__icontains=search) | Q(description__icontains=search))
-
-        # Overall summary metrics for the workspace
-        total_events = base_qs.count()
-        today_events = base_qs.filter(created_at__date=today).count()
-        active_actors = base_qs.exclude(actor=None).values("actor").distinct().count()
-        security_events = base_qs.filter(event_type__in=[
-            "member_joined", "member_removed", "member_role_changed",
-            "api_key_created", "api_key_revoked", "access_granted", "access_revoked",
-        ]).count()
 
         page = paginate(request, qs)
 
@@ -181,12 +126,7 @@ class AuditLogView(CompanyAdminRequiredMixin, View):
             "current_category": category,
             "current_preset": preset,
             "search": search,
-            "stats": {
-                "total": total_events,
-                "today": today_events,
-                "actors": active_actors,
-                "security": security_events,
-            },
+            "stats": audit_stats(request.company),
         }
 
         if request.headers.get("HX-Request") == "true":
@@ -198,10 +138,7 @@ class AuditLogView(CompanyAdminRequiredMixin, View):
 class ReportsView(CompanyMemberRequiredMixin, View):
     def get(self, request):
         today = timezone.localdate()
-        start_date = _parse_date(request.GET.get("start_date"), today)
-        end_date = _parse_date(request.GET.get("end_date"), today)
-        if start_date > end_date:
-            start_date, end_date = end_date, start_date
+        start_date, end_date = report_dates(request.GET, today)
 
         data = get_summary_report(request.company, start_date, end_date, user=request.user)
         data.update({
@@ -247,10 +184,10 @@ class TodoListView(TodoMixin, View):
         text = request.POST.get("text", "").strip()[:300]
         if text:
             priority = request.POST.get("priority")
-            Todo.objects.create(
-                user=request.user, company=request.company, text=text,
+            todo_service.add(
+                request.user, request.company, text,
+                priority=int(priority) if priority in ("1", "2", "3") else None,
                 due=_parse_date(request.POST.get("due"), None),
-                priority=int(priority) if priority in ("1", "2", "3") else Todo.Priority.MEDIUM,
             )
             messages.success(request, f'Added "{text}".')
         else:
@@ -261,20 +198,11 @@ class TodoListView(TodoMixin, View):
 class TodoToggleView(TodoMixin, View):
     def post(self, request, pk):
         todo = get_object_or_404(Todo, pk=pk, user=request.user)
-        todo.done = not todo.done
-        todo.completed_at = timezone.now() if todo.done else None
-
-        hours_raw = request.POST.get("hours", "").strip()
-        if todo.done and hours_raw:
-            from apps.dsr.duration import parse_hours
-            parsed = parse_hours(hours_raw)
-            if parsed is not None and parsed >= 0:
-                todo.hours_spent = parsed
-        elif not todo.done:
-            todo.hours_spent = None
-
-        todo.save(update_fields=["done", "completed_at", "hours_spent"])
-        todo_service.sync_dsr(todo, request.company, hours=todo.hours_spent)
+        try:
+            hours = todo_service.parse_time(request.POST.get("hours", "").strip())
+        except ValueError:
+            hours = None  # the to-do is still ticked off; an unusable time is left out
+        todo_service.set_done(todo, request.company, not todo.done, hours)
         time_msg = f" ({todo.hours_display} logged to DSR)" if (todo.done and todo.hours_spent) else ""
         messages.success(
             request,

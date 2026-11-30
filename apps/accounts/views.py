@@ -5,7 +5,6 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from apps.core.pagination import paginate
-from django.db.models import Q
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -15,11 +14,10 @@ from django.views.decorators.csrf import csrf_exempt
 
 from apps.accounts.access import NO_WORKSPACE_MESSAGE, has_no_workspace
 from apps.accounts.forms import CompanyCreateForm, LoginForm, ProfileForm, TeamCreateMemberForm, TeamEditForm
-from apps.accounts import throttle
+from apps.accounts import signin, team, throttle
 from apps.accounts.models import Company, ExternalAccessToken, ExternalAuthCode, Membership
 from apps.core.mixins import CompanyAdminRequiredMixin, CompanyMemberRequiredMixin, LoginRequiredMixin
 from apps.core.redirects import safe_next
-from apps.dashboards.service import log_activity
 
 User = get_user_model()
 
@@ -61,32 +59,16 @@ class LoginView(View):
         destination = safe_next(request.POST.get("next"))
         form = LoginForm(request.POST)
         if form.is_valid():
-            username_or_email = form.cleaned_data["username"]
-            password = form.cleaned_data["password"]
-            if throttle.is_blocked(request, username_or_email):
-                form.add_error(None, throttle.BLOCKED_MESSAGE)
+            outcome = signin.sign_in(request, form.cleaned_data["username"], form.cleaned_data["password"])
+            if outcome == signin.OK:
+                return redirect(destination or "accounts:dashboard")
+            message = {signin.BLOCKED: throttle.BLOCKED_MESSAGE, signin.NO_WORKSPACE: NO_WORKSPACE_MESSAGE,
+                       signin.INVALID: signin.INVALID_MESSAGE}[outcome]
+            form.add_error(None, message)
+            if outcome == signin.BLOCKED:
                 response = self._render(request, form, request.POST.get("next"))
                 response.status_code = 429
                 return response
-            user = User.objects.filter(email=username_or_email).first()
-            if not user:
-                user = User.objects.filter(username=username_or_email).first()
-            if user:
-                authenticated = authenticate(request, username=user.username, password=password)
-                if authenticated:
-                    throttle.record_success(request, username_or_email)
-                    if has_no_workspace(authenticated):
-                        # Said only once the password is right, so it cannot be
-                        # used to probe which accounts exist.
-                        form.add_error(None, NO_WORKSPACE_MESSAGE)
-                        return self._render(request, form, request.POST.get("next"))
-                    login(request, authenticated)
-                    return redirect(destination or "accounts:dashboard")
-            throttle.record_failure(request, username_or_email)
-            # Deliberately one message for "no such user" and "wrong password".
-            # Naming which half was wrong turns the form into a probe for
-            # whether an account exists.
-            form.add_error(None, "Incorrect username or password.")
         return self._render(request, form, request.POST.get("next"))
 
     def _render(self, request, form, next_url):
@@ -137,54 +119,21 @@ class CompanySetupView(LoginRequiredMixin, View):
     def post(self, request):
         form = CompanyCreateForm(request.POST)
         if form.is_valid():
-            company = form.save()
-            membership = Membership.objects.create(
-                user=request.user,
-                company=company,
-                role=Membership.Role.OWNER,
-            )
-            request.session[settings.ACTIVE_COMPANY_SESSION_KEY] = membership.company_id
-            log_activity(
-                company, "company_created",
-                f"Company '{company.name}' created",
-                description=f"{request.user.get_full_name() or request.user.username} set up the workspace",
-                actor=request.user,
-            )
+            company = team.create_company(form, request.user)
+            request.session[settings.ACTIVE_COMPANY_SESSION_KEY] = company.pk
             messages.success(request, f"Company '{company.name}' created.")
             return redirect("accounts:dashboard")
         return render(request, "accounts/company_setup.html", {"form": form})
-
-
-TEAM_SORT_MAP = {
-    "name": "user__username",
-    "-name": "-user__username",
-    "role": "role",
-    "-role": "-role",
-    "joined": "created_at",
-    "-joined": "-created_at",
-}
 
 
 class TeamListView(CompanyMemberRequiredMixin, View):
     def get(self, request):
         qs = Membership.objects.filter(company=request.company).select_related("user")
 
+        qs = team.sort_members(request, team.filter_members(request, qs))
         search = request.GET.get("q", "").strip()
-        if search:
-            qs = qs.filter(
-                Q(user__username__icontains=search) |
-                Q(user__email__icontains=search) |
-                Q(user__first_name__icontains=search) |
-                Q(user__last_name__icontains=search)
-            )
-
         role = request.GET.get("role")
-        if role:
-            qs = qs.filter(role=role)
-
         sort = request.GET.get("sort", "-role")
-        order = TEAM_SORT_MAP.get(sort, "-role")
-        qs = qs.order_by(order)
 
         page = paginate(request, qs)
 
@@ -226,15 +175,7 @@ class TeamInviteView(CompanyAdminRequiredMixin, View):
         form = TeamCreateMemberForm(request.POST, company=request.company)
 
         if form.is_valid():
-            membership = form.save()
-            log_activity(
-                request.company, "member_joined",
-                f"{membership.user.username} joined the team",
-                description=f"Added as {membership.get_role_display()}",
-                actor=request.user,
-                target_content_type="membership",
-                target_object_id=membership.pk,
-            )
+            membership = team.add_member(form, request.company, request.user)
             messages.success(request, f"{membership.user.username} added as {membership.get_role_display()}.")
             return redirect("accounts:team_list")
 
@@ -252,66 +193,19 @@ class TeamInviteView(CompanyAdminRequiredMixin, View):
         })
 
 
-def wind_down_member(company, person, actor):
-    """Stop a removed person from lingering in live work; history is left alone.
-
-    Open tickets lose them as an assignee (resolved/closed ones keep it), and a
-    new payroll profile dated today switches them off payroll. Old profiles and
-    finished payslips are untouched, and the cycle already running still pays
-    the days they worked.
-    """
-    from apps.payroll.models import PayrollProfile
-    from apps.tickets.models import Ticket
-
-    done = (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
-    touched = list(Ticket.objects.filter(company=company).filter(
-        Q(assignees=person) | Q(assigned_to=person)).exclude(status__in=done).values_list("pk", flat=True))
-    for t in Ticket.objects.filter(company=company, assignees=person).exclude(status__in=done):
-        t.set_assignees([u for u in t.assignees.all() if u != person], actor=actor)
-    for t in Ticket.objects.filter(company=company, assigned_to=person).exclude(status__in=done):
-        t.assigned_to = t.assignees.order_by("pk").first()
-        t.save(update_fields=["assigned_to", "updated_at"])
-    # Leave a trail on tickets left with nobody, so the card says who it was.
-    name = person.get_full_name() or person.username
-    for t in Ticket.objects.filter(pk__in=touched, assignees__isnull=True):
-        t.former_assignees = ", ".join(filter(None, [t.former_assignees, name]))[:255]
-        t.save(update_fields=["former_assignees"])
-
-    latest = PayrollProfile.objects.filter(company=company, user=person).order_by("-effective_from").first()
-    if latest and latest.is_on_payroll:
-        PayrollProfile.objects.update_or_create(
-            company=company, user=person, effective_from=timezone.localdate(),
-            defaults={
-                "monthly_salary": latest.monthly_salary, "daily_rate": latest.daily_rate,
-                "currency": latest.currency, "is_on_payroll": False, "notes": "Removed from team",
-            },
-        )
-
-
 class TeamRemoveView(CompanyAdminRequiredMixin, View):
     def post(self, request, pk):
         membership = Membership.objects.filter(pk=pk, company=request.company).first()
         if not membership:
             messages.error(request, "Member not found.")
             return redirect("accounts:team_list")
-        if membership.user == request.user:
-            messages.error(request, "You cannot remove yourself.")
-            return redirect("accounts:team_list")
-        if membership.role == Membership.Role.OWNER:
-            messages.error(request, "Cannot remove the owner.")
+        problem = team.remove_problem(membership, request.user)
+        if problem:
+            messages.error(request, problem)
             return redirect("accounts:team_list")
 
         username = membership.user.username
-        person = membership.user
-        membership.delete()
-        wind_down_member(request.company, person, request.user)
-        log_activity(
-            request.company, "member_removed",
-            f"{username} removed from team",
-            actor=request.user,
-            target_content_type="membership",
-            target_object_id=pk,
-        )
+        team.remove_member(membership, request.company, request.user)
         messages.success(request, f"{username} removed from team.")
 
         if request.headers.get("HX-Request") == "true":
@@ -324,6 +218,9 @@ class TeamEditView(CompanyAdminRequiredMixin, View):
         membership = Membership.objects.select_related("user").filter(pk=pk, company=request.company).first()
         if not membership:
             messages.error(request, "Member not found.")
+            return redirect("accounts:team_list")
+        if team.edit_problem(membership):
+            messages.error(request, team.edit_problem(membership))
             return redirect("accounts:team_list")
         form = TeamEditForm(membership=membership, initial={
             "first_name": membership.user.first_name,
@@ -343,20 +240,12 @@ class TeamEditView(CompanyAdminRequiredMixin, View):
         if not membership:
             messages.error(request, "Member not found.")
             return redirect("accounts:team_list")
+        if team.edit_problem(membership):
+            messages.error(request, team.edit_problem(membership))
+            return redirect("accounts:team_list")
         form = TeamEditForm(request.POST, membership=membership)
         if form.is_valid():
-            old_role = membership.role
-            membership = form.save()
-            if membership.role != old_role:
-                log_activity(
-                    request.company, "member_role_changed",
-                    f"{membership.user.username} role changed",
-                    description=f"{old_role} → {membership.role}",
-                    actor=request.user,
-                    target_content_type="membership",
-                    target_object_id=membership.pk,
-                    metadata={"from": old_role, "to": membership.role},
-                )
+            membership = team.edit_member(form, request.company, request.user)
             messages.success(request, f"{membership.user.username} updated.")
             if request.headers.get("HX-Request") == "true":
                 return render(request, "accounts/partials/_team_member_row.html", {
@@ -371,15 +260,14 @@ class TeamEditView(CompanyAdminRequiredMixin, View):
 
 
 def _profile_context(request, form):
-    from apps.accounts.overview import my_overview
+    from apps.accounts.overview import connected_apps, my_overview
     from apps.notifications import service as notes
 
     from apps.ingestion import docs
 
     return {
         "form": form, "overview": my_overview(request.user, request.company), "kinds": notes.settings_for(request.user),
-        "tokens": ExternalAccessToken.objects.filter(user=request.user, revoked_at__isnull=True)
-        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())),
+        "tokens": connected_apps(request.user),
         "sdk_guide": docs.sdk_guide(request.build_absolute_uri("/")), "sdk_check": docs.SDK_CHECK,
     }
 
@@ -392,14 +280,7 @@ class ProfileView(CompanyMemberRequiredMixin, View):
     def post(self, request):
         form = ProfileForm(request.POST, instance=request.user)
         if form.is_valid():
-            form.save()
-            if form.changed_data:
-                log_activity(
-                    request.company, "profile_updated",
-                    "Profile updated",
-                    description=", ".join(form.changed_data),
-                    actor=request.user,
-                )
+            team.save_profile(form, request.company, request.user)
             messages.success(request, "Profile updated.")
             return redirect("accounts:profile")
         return render(request, "accounts/profile.html", _profile_context(request, form))

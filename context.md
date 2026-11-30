@@ -1248,3 +1248,79 @@ decided what and strike the item** rather than deleting it.
 - `POST /api/app-auth/scan-feedback` (`apps/appauth/scanfeedback.py`): strict allow-lists, 4 KB cap, 120/min per user. The row has **no user, no IP, no card text**; one status + confidence column per field so the admin page is one aggregate query. Retention `SCAN_FEEDBACK_RETENTION_DAYS` (400) in `purge_cardsnap_cards`.
 - Admin `/app-users/scan-quality/` (`quality_web.py`): overall fix rate = all fixes / all field results; compare shows version B minus A (green = lower).
 - The privacy wording ("Improving scanning", "Settings > Help improve scanning") was written from the brief; check it against the app's own privacy screen before release.
+
+## 2026-11-26 (web API phase 1: sign-in, 1.90.0 "Zeledonia")
+- New `apps/webapi/` under `/api/web/v1/` (not an installed app: no models). `WebAPIView` = session cookie + CSRF, 401 when signed out, JSON-only, own throttles and `{code, message, fields?}` handler, so other APIs are unaffected. Unknown paths and crashes are JSON (catch-all route + `JsonServerErrorMiddleware`), also with DEBUG on; `CSRF_FAILURE_VIEW` is JSON only under `/api/web/`.
+- The sign-in rule moved to `apps/accounts/signin.py`, used by the HTML page and the API; active-company choice is `access.pick_membership`, used by the middleware too.
+- Under `/api/web/` a removed team member is signed out without a redirect or a queued toast. API actions queue **no** Django messages (an exception to the "every mutating view calls messages" rule, as for Serop).
+- Signed-out throttles use REMOTE_ADDR on purpose (as `accounts/throttle.py`). **Open before production:** real client IP behind the proxy, secure cookie settings, one-origin vs two-host (see crm_api.md).
+
+## 2026-11-26 (web API phase 2: tickets, read only, 1.91.0 "Anhinga")
+- Ticket filters, key search, ranked sorting and detail history moved to `apps/tickets/queries.py`, used by the HTML lists and boards (global and per product) and by `apps/webapi/tickets.py`. Global search imports the key patterns from there and behaves as before.
+- Behaviour changes on the HTML pages: priority/status sort by choice order (the product board's default is now critical first), `-id` breaks ties, `q` also matches keys, and `?product=abc` / `?assigned=abc` (or huge numbers) give an empty list instead of a 500.
+- API only: `CompanyAPIView` answers `403 no_company`; detail marks read; linked error and milestone are hidden when their product is not accessible (the HTML detail page does **not** check this: open question); filter assignees come from `access.visible_ticket_people` (the HTML filter still lists the whole company: deliberately not changed).
+
+## 2026-11-26 (web API batch 3: ticket changes, 1.92.0 "Barbet")
+- Every ticket change and its side effects moved to `apps/tickets/service.py` (HTML global + product create, edit, status, priority, assign, comment, follow, deadline, delete, both bulk deletes; and the web API). Call it, do not re-write the steps in a view. DSR API and ingestion create tickets their own way, as before.
+- **Security fix:** `TicketEditForm` did not scope `assignees`, so the edit page listed and accepted every account on the install. Now: this company's members plus current assignees. Also the edit page now notifies newly added assignees (`form.save()` had set them before `set_assignees` could see who was new).
+- API: repeated status/priority/assign/deadline requests are no-ops (the HTML routes still repeat side effects: unchanged). No Django messages. No board endpoint (the React board uses the list per status).
+- History `event_type` is a free string in the schema: `ticket_updated`, `ticket_priority_changed` and others are not in `ActivityLog.EventType` (1.91.0's schema wrongly listed a fixed set).
+- **Open / unchanged:** any role with product access, viewers included, can create, edit and change status; HTML `assign/` still accepts a company member without product access; HTML edit still changes status without `transition_to` side effects (no DSR log, Discord or follower notice); HTML detail shows linked error/milestone without a product check.
+
+## 2026-11-26 (web API batch 4: home, products, errors, search, notifications, 1.93.0 "Cisticola")
+- Shared with the HTML pages: `apps/errors/queries.py` (filters, sort), `apps/errors/service.py` (status, resolve, ignore, convert, delete) and `apps/products/queries.py` (product list). Home calls `get_personal_dashboard_data`; search calls `core.search.search`, whose items now carry `id` and groups `kind`.
+- Behaviour changes on the HTML pages: severity sorts by rank (plain `severity` = critical first, both error lists), `-id` breaks ties, `?product=abc` gives an empty list, and a converted ticket's title is cut to 500 characters.
+- API only: repeating status/resolve/ignore writes no second history row (HTML unchanged). Home sends no pay. Products are read only and never send keys, webhooks, hosting or access lists. Occurrence raw payloads are never sent.
+- **Left out on purpose:** product writes, manual error creation, push sign-up, sidebar unread counts, to-dos and approvals on Home.
+- **Open / unchanged:** viewers can change error status and convert errors; converting twice makes two tickets; the HTML product page lists API key names and prefixes to anyone with product access.
+- Spectacular needs `ENUM_NAME_OVERRIDES` when a new `status`/`type` choice field appears; `StatusEnum` and `TypeEnum` stay the ticket ones.
+
+## 2026-11-26 (web API batch 5: team, profile, to-dos, reports, 1.94.0 "Darter")
+- Shared with the HTML pages: `apps/accounts/team.py` (list rules, who may be edited/removed, add/edit/remove/profile with side effects; `wind_down_member` moved here), `accounts.overview.connected_apps`, `todos.add/set_done/parse_time`. The API validates with the website's own team and profile forms; reports reuse `RunView().context`.
+- **Fixed, found by probing the old pages:** an admin's direct POST to `/team/<owner>/edit/` demoted the owner or changed their email (the page only hid the button); `ProfileForm` let anyone take another account's email; a to-do time like 100000 hours made every to-do read 500; extreme report dates 500'd; xlsx exports turned text starting `=` into formulas.
+- **Found on local data:** lead reports still used the pre-1.79.0 stage names (funnel KeyError, won leads counted as open, nothing counted as won). Funnel columns now come from `Lead.Status`. The old "run every report" test created no leads.
+- Role sort is by rank (was alphabetical). API hides email and Discord id from non-admins (and blocks their email search). To-do done is a set, not a toggle.
+- **Open / unchanged:** the HTML team list shows every member's email to everyone; the add-member form does not apply the password rules; admins can edit, demote or remove other admins and can change a member's sign-in email (which is global, across workspaces); removing someone leaves their product access rows, which return if re-added; to-dos are listed across workspaces and log DSR to the current one.
+
+## 2026-11-26 (web API batch 6: leads, surveys, rules, costing, 1.95.0 "Erne")
+- New `service.py` in `apps/feedback` and `apps/automation`; lead rules moved into `leads/service.py`; `compute`/list figures into `costing/service.py` (`for_company`, used by two reports). The API validates with the website's survey, rule and new-lead forms.
+- **Fixed (all reproduced first):** survey and rule pages filtered by company only, so a member with no product access could read, edit and delete them (new `accessible_surveys` / `accessible_rules`; the forms offer only accessible products). A huge `window_minutes` raised OverflowError in `evaluate_rules`, stopping all companies' rules. One huge costing number made the estimates list 500 for good; non-integer day counts 500'd. `?sort=responses` 500'd. The public survey took 0-10 whatever the scale.
+- **Behaviour change:** rules with no product are owner/admin only.
+- **Open / unchanged:** any role, viewers included, can create and delete surveys and rules for products they can open; a rule's assignee need not have access to its product; no public JSON survey-answer endpoint; no lead or survey edit.
+- **To-do DSR fix (reported by the React app, its API_REQUESTS.md item 10):** `todos.sync_dsr` looked up the to-do's DSR row on any date, so finishing it again on a later day overwrote the past day and logged nothing today. It now only touches today's row. Rows already overwritten before this fix are not repaired (the old hours are gone).
+
+## 2026-11-27 (web API batch 7: DSR, leave, expenses, 1.96.0 "Frigatebird")
+- Web API `webapi/dsr.py`, `leave.py`, `expenses.py`. Leave changes and their side effects moved into `leave/service.py` (`is_approver` too); expense figures and changes into `expenses/service.py`; DSR date, log and today-meter rules into `dsr/service.py`.
+- **Fixed (reproduced first):** an expense dated year 1 or 9999 was saved and then broke the list for good (new date bounds, and `cycle_key` clamps rows already saved); extreme dates/`year`/`user_id`/`paid_by` and 40-digit hours 500'd; duplicate leave type name 500'd; leave ending 9999-12-31 500'd; a pending request with a past start could not be rejected.
+- **Behaviour change:** leave at most five years ahead; expense dates 2000 to one year ahead; rejecting ignores booking rules (an unreadable date is still refused).
+- **Open, needs a decision:** a leave approver can approve their own request, with a manual all-paid split. Unchanged (it affects pay). Attendance corrections forbid this unless they are the only owner or admin.
+
+## 2026-11-27 (web API batch 8: attendance, payroll, 1.97.0 "Goshawk")
+- Web API `webapi/attendance.py`, `payroll.py`. Punch side effects, team/month/week figures, record edit/add and weekly off moved into `attendance/service.py`; payslip sums, stale check, CSVs, lock/delete, holidays and salary saves into `payroll/service.py`. New `apps/core/ids.row_id`.
+- **Fixed (reproduced first):** deleting a payslip left its expenses `paid_in_run`, so they were never repaid; a salary dated year 1/9999 500'd the preview for good; junk times in the attendance edit cleared the punch; a posted future month generated payroll (and would claim expenses); extreme dates, `user_id`/`membership`/month junk 500'd; blank holiday name was refused though the form meant to default it.
+- **Behaviour change:** no payroll for cycles not yet started; salary `effective_from` 2000 to one year ahead; attendance days before 2000 can't be added.
+- **Not repaired:** expenses already stuck by an earlier payslip delete (an expense with `paid_in_run` whose person has no slip in that run).
+- **Open, needs a decision:** (1) someone removed mid-cycle is paid that whole cycle (their off-payroll profile starts that day, and pay follows the profile at cycle start), though `wind_down_member` says "the days they worked"; (2) owners/admins can edit or add their own attendance directly, which sidesteps the "nobody approves their own correction" rule; (3) leave self-approval (batch 7).
+
+## 2026-11-27 (web API batch 9: email settings, servers, CardSnap admin, 1.98.0 "Hammerkop")
+- **Security fix (proved with a throwaway test):** CardSnap pages and email settings were guarded by company owner/admin only. A viewer could create a team through the Serop API, become its owner, then read and export all CardSnap users, open cards and point Mailflare at their own server (which would receive CardSnap verification and reset codes). Whether it was used on live is **unchecked**: look for unknown companies, unfamiliar rows in `app_card_access_log`, and a changed Mailflare URL.
+- **User's decision:** access is for the main company's owners and admins (`PLATFORM_COMPANY_ID`). Unset: superusers, plus owners/admins while there is only one company. Rule in `appauth/access.py`. **Set it on live after deploying.**
+- Also fixed: blank key + new `api_url` sent the saved key to the new address; revoke then restore revived a deleted CardSnap user; server fields had no length limits.
+- Web API `webapi/cardsnap.py`, `mail.py`, `servers.py`; changes shared in `appauth/staff.py`, `serop/service.py`. `session/` gained `platform_admin`.
+- **Open, needs a decision (from reading code, not tested):** any user can still create a company through Serop; an owner/admin of any company can add an existing CRM user to it by email (Serop invite) and then change that user's name, email and Discord id on the team page, which are account-wide. No password reset on the CRM, so it is not a takeover, but it can stop them signing in by email.
+- **Web API still not built** (in `crm_api.md`'s map, outside batches 1-9): company setup, product dashboard and summary, audit log, product writes (create/edit/delete, lifecycle, versions, access, API keys, hosting, log, crunch, milestones, projects), `POST errors/`, push subscribe, presence beat, version/changelog.
+
+## 2026-11-27 (web API batch 10: products, projects, dashboards, setup, 1.99.0 "Indigobird")
+- The `crm_api.md` endpoint map is now fully built, apart from the public survey-answer POST, left out on purpose.
+- Web API `webapi/product_admin.py`, `projects.py`, `dashboards.py`, `system.py`, `POST errors/`. Product changes moved into new `products/service.py`; project creation into `lifecycle.create_project`; push, presence beat and company setup into their services.
+- **Fixed (reproduced first):** the product dashboard's fallback showed other products' activity, and matched `product_access` row ids as product ids; plan hours too big for `DECIMAL(7,1)` saved and then 500'd the product page and the whole board (nan/inf 500'd on save); duplicate version 500'd after unsetting the current one; negative/huge milestone order, junk ids, report dates at year 1/9999 and non-object push/presence bodies 500'd.
+- **Check on live:** `manage.py audit_decimals --model products.PhasePlan` (local data was clean).
+- **Open, unchanged (from reading code):** viewers can add and delete versions and milestones; push subscribe accepts any https address, which the server will later POST to; the Discord webhook accepts any http(s) address too.
+
+## 2026-11-27 (web API 1.100.0 "Jacamar": permissions and gaps the plan missed)
+- User asked for "all, with the permissions". The 1.99.0 "map fully built" claim was true of the map only.
+- Added: `session/` and product `permissions`, `badges/`, `notifications/mark-read/` (earlier wrongly matched to `notifications/<id>/read/`), ticket `is_unread`, `api-docs/`, `profile/sdk-guide/`, `?product=` for surveys and rules, Home quote and greetings, DSR `summary_text`.
+- New `apps/dsr/summary.py`; sidebar counts moved to `notifications.reads.badges` (website uses it too).
+- **Fixed:** website `/notifications/mark-read/` 500'd on a very large id.
+- The website/API role comparison found no difference in who is let in. It covers the pairs listed in `test_batch11`, not every route.
+- The docs endpoint leaves out key names: the website page shows them to anyone with the product, the API only to key managers (unchanged, stricter).

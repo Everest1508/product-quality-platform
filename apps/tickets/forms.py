@@ -1,4 +1,5 @@
 from django import forms
+from django.db.models import Q
 
 from apps.tickets.models import Ticket
 
@@ -75,6 +76,16 @@ class TicketEditForm(forms.ModelForm):
                 "type": "datetime-local",
             }),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Only this company's people, plus whoever is already on the ticket. Without this the field
+        # offered, and accepted, every account on the whole install.
+        from django.contrib.auth import get_user_model
+        users = get_user_model().objects
+        members = users.filter(memberships__company_id=self.instance.company_id).values("pk")
+        current = self.instance.assignees.values("pk") if self.instance.pk else []
+        self.fields["assignees"].queryset = users.filter(Q(pk__in=members) | Q(pk__in=current)).order_by("username")
 
 
 class TicketDeadlineForm(forms.ModelForm):

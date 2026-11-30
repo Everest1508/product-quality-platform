@@ -303,6 +303,15 @@ class LeavePolicyForm(forms.ModelForm):
             ),
         }
 
+    def clean_name(self):
+        # `company` is not a form field, so the database's unique rule would answer with a crash.
+        name = self.cleaned_data["name"]
+        if "name" in self.changed_data and self.instance.company_id:
+            others = LeavePolicy.objects.filter(company_id=self.instance.company_id, name__iexact=name)
+            if others.exclude(pk=self.instance.pk).exists():
+                raise ValidationError("There is already a leave type with this name.")
+        return name
+
     def clean_color(self):
         """Reject anything that is not a known token.
 

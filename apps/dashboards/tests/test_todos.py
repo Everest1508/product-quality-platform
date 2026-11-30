@@ -88,6 +88,35 @@ class TodoTest(TestCase):
         self.assertFalse(DSREntry.objects.filter(user=self.me, source_id=t.dsr_source_id).exists())
 
 
+    def test_ticking_an_old_todo_again_logs_on_today_and_leaves_the_past_day(self):
+        from datetime import timedelta
+        from decimal import Decimal
+
+        from django.utils import timezone
+
+        from apps.dsr.models import DSREntry
+
+        self.client.post(reverse("dashboards:todos"), {"text": "audit"})
+        t = Todo.objects.get(text="audit")
+        toggle = reverse("dashboards:todo_toggle", args=[t.pk])
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
+        rows = DSREntry.objects.filter(user=self.me, source_id=t.dsr_source_id)
+
+        def logged():
+            return {r.date: r.hours_spent for r in rows.all()}
+
+        self.client.post(toggle, {"hours": "1h"})
+        rows.update(date=yesterday)  # as if it had been finished the day before
+
+        self.client.post(toggle)  # reopen
+        self.client.post(toggle, {"hours": "2h"})
+        self.assertEqual(logged(), {yesterday: Decimal("1.00"), today: Decimal("2.00")})
+        self.client.post(toggle)  # reopening removes only today's row
+        self.assertEqual(logged(), {yesterday: Decimal("1.00")})
+        self.client.post(toggle, {"hours": "30m"})
+        self.assertEqual(logged(), {yesterday: Decimal("1.00"), today: Decimal("0.50")})
+
     def test_every_todo_action_toasts_over_htmx(self):
         """The list swaps a fragment (no shell), so each action's feedback must
         ride the HX-Trigger `django-message` header the middleware attaches."""

@@ -161,3 +161,16 @@ def set_enabled(user, kind, enabled):
     else:
         NotificationMute.objects.get_or_create(user=user, kind=kind)
     return True
+
+
+def subscribe_push(user, endpoint, p256dh, auth, user_agent=""):
+    """Store this browser's push subscription. update_or_create on the endpoint: a browser that signs in as someone
+    else takes the subscription with it instead of notifying the old user."""
+    PushSubscription.objects.update_or_create(
+        endpoint=endpoint,
+        defaults={"user": user, "p256dh": str(p256dh)[:255], "auth": str(auth)[:255], "user_agent": user_agent[:255]},
+    )
+
+
+def unsubscribe_push(user, endpoint):
+    PushSubscription.objects.filter(user=user, endpoint=endpoint).delete()

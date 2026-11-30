@@ -4,7 +4,6 @@ from email.utils import parseaddr
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.mail import send_mail
 from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 from django.http import HttpResponse
@@ -12,11 +11,10 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views import View
 
-from apps.appauth import mailflare_backend, service
-from apps.appauth.models import AppAuthEvent, AppCard, AppRefreshToken, AppUser, MailLog, MailflareConfig
-from apps.core.mixins import CompanyAdminRequiredMixin
+from apps.appauth import mailflare_backend, staff
+from apps.appauth.access import PlatformAdminRequiredMixin
+from apps.appauth.models import AppAuthEvent, AppCard, AppUser, MailLog, MailflareConfig
 from apps.core.pagination import paginate
-from apps.dashboards.service import log_activity
 
 
 SORTS = {"created": "created_at", "-created": "-created_at", "login": "last_login_at", "-login": "-last_login_at"}
@@ -76,7 +74,7 @@ def _stats():
     }
 
 
-class UsersView(CompanyAdminRequiredMixin, View):
+class UsersView(PlatformAdminRequiredMixin, View):
     def get(self, request):
         page = paginate(request, _filtered(request))
         keep = request.GET.copy()
@@ -93,20 +91,25 @@ def _safe_cell(v):
     return "'" + v if v[:1] in "=+-@\t\r" else v  # no spreadsheet formula injection from a user-chosen name
 
 
-class ExportView(CompanyAdminRequiredMixin, View):
+def export_users(request):
+    """CSV of the current filtered list."""
+    resp = HttpResponse(content_type="text/csv")
+    resp["Content-Disposition"] = 'attachment; filename="app-users.csv"'
+    w = csv.writer(resp)
+    w.writerow(["id", "email", "name", "provider", "status", "email_verified", "created_at", "last_login_at", "revoked_at", "revoked_reason"])
+    for u in _filtered(request).iterator():
+        w.writerow([_safe_cell(x) for x in (u.id, u.email, u.name, u.auth_provider, u.status, u.email_verified,
+                                            u.created_at.isoformat(), u.last_login_at and u.last_login_at.isoformat(),
+                                            u.revoked_at and u.revoked_at.isoformat(), u.revoked_reason)])
+    return resp
+
+
+class ExportView(PlatformAdminRequiredMixin, View):
     def get(self, request):
-        resp = HttpResponse(content_type="text/csv")
-        resp["Content-Disposition"] = 'attachment; filename="app-users.csv"'
-        w = csv.writer(resp)
-        w.writerow(["id", "email", "name", "provider", "status", "email_verified", "created_at", "last_login_at", "revoked_at", "revoked_reason"])
-        for u in _filtered(request).iterator():
-            w.writerow([_safe_cell(x) for x in (u.id, u.email, u.name, u.auth_provider, u.status, u.email_verified,
-                                                u.created_at.isoformat(), u.last_login_at and u.last_login_at.isoformat(),
-                                                u.revoked_at and u.revoked_at.isoformat(), u.revoked_reason)])
-        return resp
+        return export_users(request)
 
 
-class UserDetailView(CompanyAdminRequiredMixin, View):
+class UserDetailView(PlatformAdminRequiredMixin, View):
     def get(self, request, pk):
         user = get_object_or_404(AppUser, pk=pk)
         sessions = user.refresh_tokens.filter(revoked_at__isnull=True, expires_at__gt=timezone.now()).order_by("-created_at")
@@ -116,79 +119,62 @@ class UserDetailView(CompanyAdminRequiredMixin, View):
         })
 
 
-class UserActionView(CompanyAdminRequiredMixin, View):
+class UserActionView(PlatformAdminRequiredMixin, View):
     def post(self, request, pk, action):
         user = get_object_or_404(AppUser, pk=pk)
-        now = timezone.now()
-        if action == "revoke":
-            user.status, user.revoked_at = "revoked", now
-            user.revoked_reason = (request.POST.get("reason") or "").strip()[:255]
-            user.save(update_fields=["status", "revoked_at", "revoked_reason"])
-            service.force_logout(user)  # deletes sessions and kills live access tokens
-            msg = f"{user.email} revoked."
-        elif action == "restore":
-            if user.status == "deleted":
-                messages.error(request, "A deleted user cannot be restored.")
-                return redirect("appauth_web:detail", pk=pk)
-            user.status, user.revoked_at, user.revoked_reason = "active", None, ""
-            user.save(update_fields=["status", "revoked_at", "revoked_reason"])
-            msg = f"{user.email} restored."
-        elif action == "logout":
-            service.force_logout(user)
-            msg = f"{user.email} signed out everywhere."
-        elif action == "purge":
-            # Permanent: the row (and its sessions) is gone, so the email can sign up again. Events stay, unlinked.
-            email = user.email
-            user.delete()
-            messages.success(request, f"{email} permanently deleted. That email can sign up again.")
-            return redirect("appauth_web:users")
-        elif action == "delete":
-            user.status, user.deleted_at = "deleted", now
-            user.save(update_fields=["status", "deleted_at"])
-            AppCard.objects.live().filter(user=user).update(deletion_requested_at=now)  # hidden now, purged later
-            service.force_logout(user)
-            msg = f"{user.email} deleted."
-        else:
+        if action not in staff.ACTIONS:
             return HttpResponse(status=404)
-        service.log_event(user, {"logout": "force_logout"}.get(action, action), request)
-        messages.success(request, msg)
-        if action == "delete" or request.POST.get("next") == "list":
+        problem = staff.action_problem(user, action)
+        if problem:
+            messages.error(request, problem)
+            return redirect("appauth_web:detail", pk=pk)
+        messages.success(request, staff.act(user, action, request, request.POST.get("reason")))
+        if action in ("purge", "delete") or request.POST.get("next") == "list":
             return redirect("appauth_web:users")
         return redirect("appauth_web:detail", pk=pk)
 
 
-class EmailSettingsView(CompanyAdminRequiredMixin, View):
+def mail_stats():
+    """Mail sent through Mailflare: counts and the last 30 days."""
+    today = timezone.localdate()
+    sent = MailLog.objects.filter(status="sent")
+    by_day = dict(sent.filter(created_at__date__gte=today - timedelta(days=29)).annotate(d=TruncDate("created_at"))
+                  .values_list("d").annotate(n=Count("id")))
+    series = [{"day": d, "n": by_day.get(d, 0)} for d in (today - timedelta(days=i) for i in range(29, -1, -1))]
+    top = max([x["n"] for x in series] + [1])
+    for x in series:
+        x["pct"] = round(100 * x["n"] / top)
+    return {
+        "today": sent.filter(created_at__date=today).count(),
+        "week": sent.filter(created_at__date__gte=today - timedelta(days=6)).count(),
+        "month": sent.filter(created_at__date__gte=today - timedelta(days=29)).count(),
+        "total": sent.count(),
+        "failed": MailLog.objects.filter(status="failed", created_at__date__gte=today - timedelta(days=29)).count(),
+        "series": series,
+    }
+
+
+def email_state():
+    """(saved row, settings in use, why they cannot be used, the sender does not match). The key stays inside `cfg`."""
+    row = MailflareConfig.objects.first()
+    try:
+        cfg, broken = mailflare_backend.load_config(), ""
+    except mailflare_backend.MailflareError as e:
+        cfg, broken = None, str(e)
+    default_from = parseaddr(settings.DEFAULT_FROM_EMAIL)[1]
+    mismatch = bool(cfg and cfg.source == "env" and cfg.from_address and default_from.lower() != cfg.from_address.lower())
+    return row, cfg, broken, mismatch
+
+
+class EmailSettingsView(PlatformAdminRequiredMixin, View):
     """Where an admin enters the Mailflare key. The key is encrypted on the way in and never sent back."""
 
     def _ctx(self, request, values=None):
-        row = MailflareConfig.objects.first()
-        try:
-            cfg = mailflare_backend.load_config()
-        except mailflare_backend.MailflareError as e:
-            cfg, broken = None, str(e)
-        else:
-            broken = ""
-        today = timezone.localdate()
-        sent = MailLog.objects.filter(status="sent")
-        by_day = dict(sent.filter(created_at__date__gte=today - timedelta(days=29)).annotate(d=TruncDate("created_at"))
-                      .values_list("d").annotate(n=Count("id")))
-        series = [{"day": d, "n": by_day.get(d, 0)} for d in (today - timedelta(days=i) for i in range(29, -1, -1))]
-        top = max([x["n"] for x in series] + [1])
-        for x in series:
-            x["pct"] = round(100 * x["n"] / top)
-        mail_stats = {
-            "today": sent.filter(created_at__date=today).count(),
-            "week": sent.filter(created_at__date__gte=today - timedelta(days=6)).count(),
-            "month": sent.filter(created_at__date__gte=today - timedelta(days=29)).count(),
-            "total": sent.count(),
-            "failed": MailLog.objects.filter(status="failed", created_at__date__gte=today - timedelta(days=29)).count(),
-            "series": series,
-        }
-        default_from = parseaddr(settings.DEFAULT_FROM_EMAIL)[1]
+        row, cfg, broken, mismatch = email_state()
         return {
-            "mail_stats": mail_stats, "recent": MailLog.objects.all()[:25],
+            "mail_stats": mail_stats(), "recent": MailLog.objects.all()[:25],
             "row": row, "cfg": cfg, "broken": broken, "default_from": settings.DEFAULT_FROM_EMAIL,
-            "mismatch": bool(cfg and cfg.source == "env" and cfg.from_address and default_from.lower() != cfg.from_address.lower()),
+            "mismatch": mismatch,
             "values": values or {"api_url": row.api_url if row else mailflare_backend.DEFAULT_URL,
                                  "mailbox_id": row.mailbox_id if row else "", "from_address": row.from_address if row else ""},
         }
@@ -199,46 +185,19 @@ class EmailSettingsView(CompanyAdminRequiredMixin, View):
     def post(self, request):
         action = request.POST.get("action", "save")
         if action == "clear":
-            MailflareConfig.objects.all().delete()
-            log_activity(request.company, "email_settings", "Mailflare key removed", actor=request.user)
+            staff.clear_email(request.company, request.user)
             messages.success(request, "Mailflare key removed.")
             return redirect("email_settings")
         if action == "test":
-            return self._test(request)
-        v = {k: (request.POST.get(k) or "").strip() for k in ("api_url", "mailbox_id", "from_address")}
-        key = (request.POST.get("api_key") or "").strip()
-        row = MailflareConfig.objects.first()
-        errors = []
-        if not v["api_url"].startswith("https://"):
-            errors.append("The API URL must start with https://")
-        if not v["mailbox_id"]:
-            errors.append("Enter the mailbox ID")
-        if "@" not in v["from_address"]:
-            errors.append("Enter the mailbox's email address")
-        if not key and not row:
-            errors.append("Enter the API key")
-        if errors:
-            messages.error(request, ". ".join(errors) + ".")
-            return render(request, "appauth/email_settings.html", self._ctx(request, v), status=400)
-        row = row or MailflareConfig()
-        row.api_url, row.mailbox_id, row.from_address, row.updated_by = v["api_url"], v["mailbox_id"], v["from_address"], request.user
-        if key:  # a blank key field keeps the saved one
-            row.api_key_encrypted = mailflare_backend.encrypt_key(key)
-        row.save()
-        log_activity(request.company, "email_settings", "Mailflare settings saved", actor=request.user)
-        messages.success(request, "Mailflare settings saved. Send a test email to check them.")
-        return redirect("email_settings")
-
-    def _test(self, request):
-        to = request.user.email
-        if not to:
-            messages.error(request, "Your account has no email address to send the test to.")
+            sent, message = staff.send_test(request.user)
+            (messages.success if sent else messages.error)(request, message)
             return redirect("email_settings")
-        try:
-            send_mail("CardSnap test email", "If you can read this, the CRM can send email through Mailflare.",
-                      settings.DEFAULT_FROM_EMAIL, [to], fail_silently=False)
-        except Exception as exc:  # shown to the admin only; the key is never part of these messages
-            messages.error(request, f"Test failed: {exc}")
-        else:
-            messages.success(request, f"Test email sent to {to}.")
+        v = {k: (request.POST.get(k) or "").strip() for k in staff.EMAIL_FIELDS}
+        key = (request.POST.get("api_key") or "").strip()
+        problems = staff.email_problems(v, key)
+        if problems:
+            messages.error(request, ". ".join(problems.values()) + ".")
+            return render(request, "appauth/email_settings.html", self._ctx(request, v), status=400)
+        staff.save_email(request.company, request.user, v, key)
+        messages.success(request, "Mailflare settings saved. Send a test email to check them.")
         return redirect("email_settings")

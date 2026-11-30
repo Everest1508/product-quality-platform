@@ -10,7 +10,11 @@ from apps.attendance.models import (
     WorkShift,
     format_minutes,
     month_bounds,
+    punch,
 )
+from apps.dashboards.service import log_activity
+from apps.notifications import service as notifications
+from apps.notifications.models import Notification
 from apps.leave.service import _holiday_dates as holiday_names, approved_leave_map
 from apps.core.timefmt import t12
 
@@ -243,7 +247,7 @@ def parse_month(raw):
     today = timezone.localdate()
     if raw:
         parts = str(raw).strip().split("-")
-        if len(parts) == 2 and all(p.isdigit() for p in parts):
+        if len(parts) == 2 and all(p.isascii() and p.isdigit() and len(p) <= 4 for p in parts):
             year, month = int(parts[0]), int(parts[1])
             if 1 <= month <= 12 and 1900 <= year <= 2200:
                 return year, month
@@ -499,6 +503,18 @@ def late_penalties_in_period(company, user, start_date, end_date):
     return [p for p in (late_penalty_for(r, shift) for r in records) if p]
 
 
+YEARS = range(2000, 9001)  # the ends of the calendar overflow date and timezone maths
+
+
+def parse_day(raw):
+    """A YYYY-MM-DD from an address or body, or None."""
+    try:
+        day = date.fromisoformat((raw or "").strip())
+    except ValueError:
+        return None
+    return day if day.year in YEARS else None
+
+
 def parse_local_dt(raw):
     """A datetime-local input value as an aware datetime, or None when empty or bad."""
     raw = (raw or "").strip()
@@ -506,9 +522,10 @@ def parse_local_dt(raw):
         return None
     for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"):
         try:
-            return timezone.make_aware(datetime.strptime(raw, fmt), timezone.get_current_timezone())
+            moment = datetime.strptime(raw, fmt)
         except ValueError:
             continue
+        return timezone.make_aware(moment, timezone.get_current_timezone()) if moment.year in YEARS else None
     return None
 
 
@@ -592,3 +609,352 @@ def get_team_week(company, monday, shift=None):
             "leave_days": leave_days,
         })
     return rows
+
+
+# ── Page figures and every change with its side effects. Shared by the HTML pages and the web API. ──
+
+# One symbol map, shared by the punch panel's late-rules and the punch
+# notification's fee line, so the two cannot disagree about the currency.
+CURRENCY_SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£"}
+
+
+def annotate_effective(record, shift):
+    """Attach the capped hours a day counts for, for a template.
+
+    `effective_formatted` is not a model property on purpose: the cap needs the
+    company's `WorkShift`, and looking that up per record would be a query per
+    row in a list. It is attached to the instance so the partials can keep
+    iterating plain records.
+    """
+    record.effective_minutes = net_minutes_for(record, shift)
+    record.effective_formatted = format_minutes(record.effective_minutes)
+    return record
+
+
+def punch_notification_body(record, action, company):
+    """The line under a punch notification's title.
+
+    Everything here is derived from the same calls the punch panel and the
+    payslip use (`late_penalty_for`, work hours, `unclosed_days`), so a
+    notification can never quote a different number from either of them.
+    """
+    shift = shift_for(company)
+    off = shift.is_weekly_off(record.date)
+    if action == "checked_in":
+        if off:
+            return "Weekly off: no shift start, lateness or late fee today."
+        penalty = late_penalty_for(record, shift)
+        if penalty:
+            if penalty["band"] == "half_day":
+                return (
+                    f"{penalty['late_minutes']} min late — counts as a half day "
+                    f"on this cycle's payslip."
+                )
+            symbol = CURRENCY_SYMBOLS.get(
+                shift.penalty_currency, shift.penalty_currency + " "
+            )
+            return f"{penalty['late_minutes']} min late — {symbol}{penalty['amount']} late fee."
+        return f"On time for the {t12(shift.start_time)} shift."
+
+    # Check-out: the day's tally, and a nudge when earlier days are still open.
+    # Net of the break, the same figure the home chart and the history show.
+    net = net_minutes_for(record, shift)
+    body = f"{format_minutes(net)} worked today"
+    target = shift.worked_minutes_per_day
+    delta = net - target
+    # No target on a weekly off, so no day to be short of.
+    if delta and not off:
+        body += (
+            f" · {format_minutes(abs(delta))} "
+            f"{'over' if delta > 0 else 'short of'} a full {format_minutes(target)} day"
+        )
+    open_days = unclosed_days(company, record.user)
+    if open_days:
+        plural = "" if len(open_days) == 1 else "s"
+        body += f" · {len(open_days)} earlier day{plural} still unclosed"
+    return body
+
+
+def month_summary(records, shift, first, last, today, holidays=None, on_leave=None):
+    """Numbers and a day-by-day strip for the month being viewed.
+
+    Hours come from `effective_minutes` (set by `annotate_effective`), so an
+    unclosed day counts the same capped amount here as on the timesheet.
+    `on_leave` is the owner's approved-leave dates from `approved_leave_map`;
+    without them an approved leave day fell through to "no punch", disagreeing
+    with the week strip and the timesheet month grid.
+    """
+    scheduled = max(1, shift.worked_minutes_per_day)
+    by_day = {r.date: r for r in records}
+    total = 0
+    present = 0
+    for r in records:
+        mins = getattr(r, "effective_minutes", 0)
+        r.day_pct = min(100, round(100 * mins / scheduled))
+        if r.check_in:
+            present += 1
+            total += mins
+
+    holidays = holidays or {}
+    on_leave = on_leave or set()
+    cells = []
+    day = first
+    while day <= last:
+        rec = by_day.get(day)
+        # Leave wins over "no punch" (and over a weekend), matching the week
+        # strip's order: a day the company has already paid for is not a day
+        # the employee failed to clock in for.
+        if day in on_leave:
+            state, note, pct = "leave", "on approved leave", 0
+        elif rec is not None and rec.check_in:
+            mins = getattr(rec, "effective_minutes", 0)
+            if rec.is_stale:
+                state, note = "stale", "no check-out"
+            elif rec.is_open and day == today:
+                state, note = "open", "on the clock"
+            elif mins >= 0.9 * scheduled:
+                state, note = "full", format_minutes(mins)
+            else:
+                state, note = "part", format_minutes(mins)
+            pct = min(100, round(100 * mins / scheduled))
+        elif day > today:
+            state, note, pct = "future", "", 0
+        elif day in holidays:
+            state, note, pct = "rest", f"holiday: {holidays[day]}", 0
+        elif shift.is_weekly_off(day):
+            state, note, pct = "rest", "weekly off", 0
+        else:
+            state, note, pct = "none", "no punch", 0
+        cells.append({
+            "day": day.day, "state": state, "pct": pct, "is_today": day == today,
+            "title": f"{day:%a, %b} {day.day}" + (f": {note}" if note else ""),
+        })
+        day += timedelta(days=1)
+
+    return {
+        "month_total_formatted": format_minutes(total),
+        "month_average_formatted": format_minutes(total // present) if present else "–",
+        "month_present_days": present,
+        "month_cells": cells,
+        "month_counts": {
+            state: sum(1 for c in cells if c["state"] == state)
+            for state in ("full", "part", "open", "stale", "leave", "none")
+        },
+        "month_leading_blanks": first.weekday(),
+    }
+
+
+def week_strip(company, owner, shift):
+    """Monday to Sunday for the current week: hours worked per day, for the bars
+    under the punch panel."""
+    today = timezone.localdate()
+    monday = today - timedelta(days=today.weekday())
+    sunday = monday + timedelta(days=6)
+    records = {
+        r.date: r
+        for r in AttendanceRecord.objects.filter(
+            company=company, user=owner, date__gte=monday, date__lte=sunday
+        )
+    }
+    on_leave = approved_leave_map(company, monday, sunday).get(owner.pk, set())
+    holidays = holiday_names(company, monday, sunday)
+    target = max(1, shift.worked_minutes_per_day)
+    days = []
+    for offset in range(7):
+        day = monday + timedelta(days=offset)
+        record = records.get(day)
+        minutes = net_minutes_for(record, shift) if record and record.check_in else 0
+        if day in on_leave:
+            state = "leave"
+        elif minutes:
+            state = "worked"
+        elif day > today:
+            state = "future"
+        elif shift.is_weekly_off(day) or day in holidays:
+            state = "weekend"
+        else:
+            state = "none"
+        days.append({
+            "label": f"{day:%a}",
+            "date": day,
+            "minutes": minutes,
+            "formatted": format_minutes(minutes),
+            # Compact for the small label under each bar: "8h 49", or a dash.
+            "short": f"{minutes // 60}h {minutes % 60:02d}" if minutes else "–",
+            "pct": min(100, round(minutes / target * 100)),
+            "is_today": day == today,
+            "state": state,
+        })
+    return {
+        "days": days,
+        "total_formatted": format_minutes(sum(d["minutes"] for d in days)),
+    }
+
+
+def day_end_for(record, shift):
+    """When a day that started at this check-in becomes a full one, or None."""
+    if not (record and record.check_in):
+        return None
+    return record.check_in + timedelta(minutes=shift.worked_minutes_per_day + shift.break_minutes)
+
+
+def _name(user):
+    return user.get_full_name() or user.username
+
+
+def record_punch(company, user, notes=""):
+    """The person's own check-in or check-out: (record, action, message). Logs it and sends the receipt."""
+    record, action = punch(company=company, user=user, notes=(notes or "")[:255])
+    shift = shift_for(company)
+
+    if action == "checked_in":
+        log_activity(
+            company, "attendance_checked_in", f"{_name(user)} checked in",
+            description=timezone.localtime(record.check_in).strftime("%I:%M %p") if record.check_in else "",
+            actor=user, target_content_type="attendance_record", target_object_id=record.pk,
+            metadata={"date": record.date.isoformat()},
+        )
+        local_in = timezone.localtime(record.check_in)
+        message = f"Checked in at {local_in.strftime('%I:%M %p')}."
+        early = shift.start_time.hour * 60 + shift.start_time.minute - (local_in.hour * 60 + local_in.minute)
+        if early > 0 and not shift.is_weekly_off(record.date):
+            message += " " + early_line(early, record.date)
+    elif action == "checked_out":
+        worked = format_minutes(net_minutes_for(record, shift))
+        log_activity(
+            company, "attendance_checked_out", f"{_name(user)} checked out", description=f"{worked} worked",
+            actor=user, target_content_type="attendance_record", target_object_id=record.pk,
+            metadata={"date": record.date.isoformat(), "worked_minutes": record.worked_minutes},
+        )
+        message = f"Checked out. {worked} logged today."
+    elif action == "too_soon":
+        message = "You just checked in. Give it a minute before checking out."
+    else:
+        message = "You have already checked in and out for today."
+
+    if action in ("checked_in", "checked_out"):
+        # The actor is deliberately None: notify() skips the person who caused
+        # an event, but a punch is exactly what they want a receipt for.
+        notifications.notify(
+            user=user, company=company, kind=Notification.Kind.SYSTEM, title=message,
+            body=punch_notification_body(record, action, company), url="/attendance/",
+        )
+    return record, action, message
+
+
+def read_punches(raw_in, raw_out):
+    """(check_in, check_out, problem). Blank means none; unreadable text is refused, never read as blank."""
+    values = []
+    for label, raw in (("Check-in", raw_in), ("Check-out", raw_out)):
+        value = parse_local_dt(raw)
+        if value is None and (raw or "").strip():
+            return None, None, f"{label} is not a date and time."
+        values.append(value)
+    return values[0], values[1], None
+
+
+def edit_problem(day, check_in, check_out):
+    if check_in and check_out and check_out < check_in:
+        return "Check-out cannot be before check-in."
+    return punch_problem(day, check_in, check_out)
+
+
+def add_problem(day, check_in, check_out, reason):
+    if not check_in:
+        return "Enter a check-in time."
+    if not reason:
+        return "Say why you are adding this day."
+    return edit_problem(day, check_in, check_out)
+
+
+def save_edit(record, actor, check_in, check_out, notes):
+    """An owner or admin sets a day's times. Both blank clears the punch. Check `edit_problem` first."""
+    record.check_in = check_in
+    record.check_out = check_out
+    record.notes = (notes or "")[:255]
+    record.is_edited = True
+    record.save()
+    log_activity(
+        record.company, "attendance_edited",
+        f"Attendance for {_name(record.user)} on {record.date.strftime('%b %d, %Y')} edited",
+        description=f"{format_minutes(net_minutes_for(record, shift_for(record.company)))}",
+        actor=actor, target_content_type="attendance_record", target_object_id=record.pk,
+        metadata={
+            "date": record.date.isoformat(),
+            "check_in": record.check_in.isoformat() if record.check_in else None,
+            "check_out": record.check_out.isoformat() if record.check_out else None,
+        },
+    )
+
+
+def add_day(company, actor, user, day, check_in, check_out, reason):
+    """Fill in a day nobody punched: (record, created). Check `add_problem` first."""
+    record, created = AttendanceRecord.objects.get_or_create(
+        company=company, user=user, date=day,
+        defaults={"check_in": check_in, "check_out": check_out, "notes": reason, "is_edited": True},
+    )
+    if not created:
+        return record, False
+    log_activity(
+        company, "attendance_edited", f"Attendance for {_name(user)} on {day:%b %d, %Y} added",
+        description=reason, actor=actor, target_content_type="attendance_record", target_object_id=record.pk,
+        metadata={"date": day.isoformat(), "added": True},
+    )
+    if user.pk != actor.pk:
+        notifications.notify(
+            user=user, company=company, kind=Notification.Kind.CORRECTION_DECISION,
+            title=f"Your attendance for {day:%b %d} was added",
+            body=reason[:140], url=f"/attendance/?month={day:%Y-%m}", actor=actor,
+        )
+    return record, True
+
+
+def save_weekly_off(company, actor, days):
+    """`set_weekly_off` plus the log line. Returns (days, label); raises ValueError."""
+    chosen = set_weekly_off(company, days)
+    label = weekly_off_label(chosen)
+    log_activity(company, "weekly_off_changed", f"Weekly off days set to {label}", actor=actor,
+                 target_content_type="work_shift", metadata={"days": chosen})
+    return chosen, label
+
+
+def team_day(company, day, shift):
+    """Every member's state on one day: {rows, is_off_day, holiday}."""
+    team = get_team_today(company, day)
+    # On a weekly off nobody is absent, so no one is counted as not in.
+    holiday = holiday_names(company, day, day).get(day)
+    is_off_day = shift.is_weekly_off(day) or bool(holiday)
+    target = max(1, shift.worked_minutes_per_day)
+    for row in team:
+        record = row["record"]
+        if row["on_leave"]:
+            row["state"] = "leave"
+        elif record and record.is_stale:
+            row["state"] = "stale"
+        elif record and record.is_open_today:
+            row["state"] = "clock"
+        elif record and record.is_complete:
+            row["state"] = "done"
+        elif holiday:
+            row["state"] = "holiday"
+        elif is_off_day:
+            row["state"] = "off"
+        else:
+            row["state"] = "absent"
+        minutes = net_minutes_for(record, shift) if record and record.check_in else 0
+        row["net_formatted"] = format_minutes(minutes) if minutes else ""
+        row["progress"] = min(100, round(minutes / target * 100)) if minutes else 0
+        late = lateness_for(record, shift) if record and record.check_in and not is_off_day else 0
+        row["late_minutes"] = late
+        row["late_band"] = shift.band_for_late_minutes(late) if late else "on_time"
+    return {"rows": team, "is_off_day": is_off_day, "holiday": holiday}
+
+
+def timesheet_csv(rows, year, month):
+    """`rows` from `get_monthly_rows`."""
+    from apps.core.csvx import csv_response
+
+    return csv_response(
+        f"attendance-{year}-{month:02d}.csv", ["Employee", "Present days", "Absent days", "Leave days", "Late days", "Open days", "Total", "Average per day"],
+        [[_name(r["user"]), r["present_days"], r["absent_days"], r["leave_day_count"], r["late_days"], r["open_days"], r["total_formatted"], r["avg_per_day_formatted"]] for r in rows],
+    )
