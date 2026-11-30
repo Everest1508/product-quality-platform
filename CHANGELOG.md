@@ -10,13 +10,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
-## [1.101.0] "Killdeer" — 2026-11-30 · the new web app can run on its own address
+## [2.0.0] "Killdeer" — 2026-11-30 · a whole new web app for the CRM
 
-> In short: The new web app can now be hosted at crm.beforthtech.com and work with this server.
+> In short: The CRM has a new web app, built from the ground up, and this server is ready for it to run at crm.beforthtech.com.
 
 ### New
 
-- **The server now accepts the new web app's address.** People can sign in and save from crm.beforthtech.com once the web app passes its requests to this server.
+- **The CRM has a brand new web app.** Your daily work is there: home, tickets, projects, products, errors, leads, reports and team.
+- **Your own work is in one place.** Attendance, leave, daily reports, payslips, to-dos and notifications are all in the new app.
+- **It works on phones, tablets and computers.** It has light and dark modes, and quick search from any page.
+- **You see what you are allowed to do.** The menu and buttons follow your permissions, and the server still checks every request.
+- **The server accepts the new web app's address.** People can sign in and save from crm.beforthtech.com once the web app passes its requests to this server.
 
 ## [1.100.0] "Jacamar" — 2026-11-27 · what the new web app was still missing
 

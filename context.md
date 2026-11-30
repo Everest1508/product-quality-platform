@@ -1324,3 +1324,7 @@ decided what and strike the item** rather than deleting it.
 - **Fixed:** website `/notifications/mark-read/` 500'd on a very large id.
 - The website/API role comparison found no difference in who is let in. It covers the pairs listed in `test_batch11`, not every route.
 - The docs endpoint leaves out key names: the website page shows them to anyone with the product, the API only to key managers (unchanged, stricter).
+
+## 2026-11-30 (2.0.0 "Killdeer": renumbered from 1.101.0)
+
+- Asked for by the user: the new web app is a major change, so 1.101.0 became 2.0.0 and its changelog entry was rewritten. This is a one-off exception to "never edit old entries". `APP_VERSION` moved with it.
