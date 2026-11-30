@@ -10,6 +10,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [1.101.0] "Killdeer" — 2026-11-30 · the new web app can run on its own address
+
+> In short: The new web app can now be hosted at crm.beforthtech.com and work with this server.
+
+### New
+
+- **The server now accepts the new web app's address.** People can sign in and save from crm.beforthtech.com once the web app passes its requests to this server.
+
 ## [1.100.0] "Jacamar" — 2026-11-27 · what the new web app was still missing
 
 > In short: The new web app now knows what each person may do, and has the last pieces that only the website had.
