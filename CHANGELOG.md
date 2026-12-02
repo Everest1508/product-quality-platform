@@ -16,10 +16,11 @@ New, Better, Fixed and Security lists. Older releases are below the newest.
 
 ### Better
 
-- **The moved page is simpler.** The old address is struck through, the new one is shown below it, and one button opens the new CRM after a short countdown.
+- **The moved page is simpler.** It is always light and uses the CRM's own colours. A small browser window shows the old address being struck out and the new one typed in, then the new CRM fades into place behind it. One button opens the new CRM after a short countdown.
 
 ### New
 
+- **Reminders that repeat.** Make a reminder that repeats every day, weekday, week or month, for yourself or for teammates. It arrives in their notifications at the time you pick. A cron job runs `manage.py send_reminders` every few minutes to send them.
 - **You can say you are still working.** A correction can ask to remove today's check-out. Once an owner or admin approves it, the day is open again and your hours are counted when you really check out.
 
 ## [2.1.2] "Oystercatcher" — 2026-12-02 · the moved page is now a departures board

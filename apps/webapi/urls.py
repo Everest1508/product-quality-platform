@@ -5,7 +5,7 @@ from rest_framework.renderers import JSONRenderer
 from apps.webapi import (
     attendance, automation, cardsnap, costing, dashboards, dsr, error_groups, expenses, feedback,
     home, inbox, leads, leave, mail, payroll, product_admin, profile, projects, reports,
-    servers, session, system, team, tickets, todos,
+    servers, session, system, team, tickets, todos, reminders,
 )
 from apps.webapi.base import SessionAuth, WebAPIView
 from apps.webapi.errors import exception_handler, not_found
@@ -97,6 +97,8 @@ urlpatterns = [
     path("v1/profile/notifications/", profile.NotificationSwitchView.as_view()),
     path("v1/profile/apps/", profile.ConnectedAppListView.as_view()),
     path("v1/profile/apps/<int:pk>/", profile.ConnectedAppView.as_view()),
+    path("v1/reminders/", reminders.ReminderListView.as_view()),
+    path("v1/reminders/<int:pk>/", reminders.ReminderView.as_view()),
     path("v1/todos/", todos.TodoListView.as_view()),
     path("v1/todos/<int:pk>/", todos.TodoView.as_view()),
     path("v1/todos/<int:pk>/done/", todos.TodoDoneView.as_view()),

@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "apps.dashboards",
     "apps.dsr",
     "apps.attendance",
+    "apps.reminders",
     "apps.leave",
     "apps.expenses",
     "apps.costing",
