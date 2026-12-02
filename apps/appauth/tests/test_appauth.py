@@ -241,84 +241,13 @@ class GoogleTest(TestCase):
                 google.verify_google_id_token("x")
 
 
-class AdminTest(TestCase):
-    def setUp(self):
-        cache.clear()
-        U = get_user_model()
-        self.staff = U.objects.create_user("staff", "s@example.com", "pw-staff-1")
-        from apps.accounts.models import Company, Membership
-        co = Company.objects.create(name="Acme", slug="acme")
-        Membership.objects.create(user=self.staff, company=co, role="owner")
-        self.plain = U.objects.create_user("plain", "p@example.com", "pw-plain-1")
-        Membership.objects.create(user=self.plain, company=co, role="viewer")
-        self.api = APIClient()
-        self.tokens = signup_with(self.api).data
-        self.user = AppUser.objects.get()
-
-    def test_only_staff_can_open_pages(self):
-        self.client.force_login(self.plain)
-        self.assertEqual(self.client.get(reverse("appauth_web:users")).status_code, 403)
-        self.assertEqual(self.client.post(reverse("appauth_web:action", args=[self.user.pk, "revoke"])).status_code, 403)
-        self.client.force_login(self.staff)
-        r = self.client.get(reverse("appauth_web:users"), {"q": "ann", "status": "active", "sort": "-login"})
-        self.assertContains(r, "ann@example.com")
-        self.assertContains(self.client.get(reverse("appauth_web:detail", args=[self.user.pk])), "Active sessions · 1")
-
-    def test_revoke_then_restore(self):
-        self.client.force_login(self.staff)
-        self.client.post(reverse("appauth_web:action", args=[self.user.pk, "revoke"]), {"reason": "abuse"})
-        self.user.refresh_from_db()
-        self.assertEqual((self.user.status, self.user.revoked_reason), ("revoked", "abuse"))
-        self.assertEqual(self.user.refresh_tokens.count(), 0)
-        me = APIClient(); me.credentials(HTTP_AUTHORIZATION=f"Bearer {self.tokens['access_token']}")
-        self.assertEqual(me.get(BASE + "me").status_code, 403)
-        self.client.post(reverse("appauth_web:action", args=[self.user.pk, "restore"]))
-        self.user.refresh_from_db()
-        self.assertEqual(self.user.status, "active")
-        self.assertEqual(me.get(BASE + "me").status_code, 401)  # old token stays dead: version was bumped
-        events = set(AppAuthEvent.objects.values_list("event", flat=True))
-        self.assertTrue({"revoke", "restore"} <= events)
-
-    def test_force_logout_delete_and_csv(self):
-        self.client.force_login(self.staff)
-        self.client.post(reverse("appauth_web:action", args=[self.user.pk, "logout"]))
-        self.assertEqual(self.user.refresh_tokens.count(), 0)
-        csv = self.client.get(reverse("appauth_web:export")).content.decode()
-        self.assertIn("ann@example.com", csv)
-        self.client.post(reverse("appauth_web:action", args=[self.user.pk, "delete"]))
-        self.user.refresh_from_db()
-        self.assertEqual(self.user.status, "deleted")
-        self.assertEqual(len(self.client.get(reverse("appauth_web:users")).context["page"]), 0)  # the toast still names them
-        r = self.api.post(BASE + "login", {"email": "ann@example.com", "password": "correct-horse"}, format="json")
-        self.assertEqual(r.status_code, 401)
 
 
-    def test_purge_erases_the_account_and_frees_the_email(self):
-        self.client.force_login(self.plain)
-        self.assertEqual(self.client.post(reverse("appauth_web:action", args=[self.user.pk, "purge"])).status_code, 403)
-        self.client.force_login(self.staff)
-        self.client.post(reverse("appauth_web:action", args=[self.user.pk, "purge"]))
-        self.assertFalse(AppUser.objects.filter(email="ann@example.com").exists())
-        r = self.api.post(BASE + "register", GOOD, format="json")  # the email can be used again
-        self.assertEqual(r.status_code, 201)
 
 
-class CompanyAdminAccessTest(TestCase):
-    def test_company_admin_can_revoke_from_list(self):
-        from apps.accounts.models import Company, Membership
-        U = get_user_model()
-        co = Company.objects.create(name="Acme", slug="acme")
-        admin, viewer = U.objects.create_user("adm", "a@e.com", "pw-adm-12"), U.objects.create_user("vw", "v@e.com", "pw-vw-123")
-        Membership.objects.create(user=admin, company=co, role="admin")
-        Membership.objects.create(user=viewer, company=co, role="viewer")
-        target = AppUser.objects.create(email="t@example.com")
-        self.client.force_login(viewer)
-        self.assertEqual(self.client.post(reverse("appauth_web:action", args=[target.pk, "revoke"])).status_code, 403)
-        self.client.force_login(admin)
-        r = self.client.post(reverse("appauth_web:action", args=[target.pk, "revoke"]), {"next": "list"})
-        self.assertRedirects(r, reverse("appauth_web:users"))
-        target.refresh_from_db()
-        self.assertEqual(target.status, "revoked")
+
+
+
 
 
 class AccountSelfServiceTest(TestCase):
@@ -397,12 +326,6 @@ class AppleTest(TestCase):
         self.assertEqual((AppUser.objects.count(), AppUser.objects.get().apple_sub), (1, "a-4"))
 
 
-class PublicPagesTest(TestCase):
-    def test_privacy_and_delete_pages_need_no_login(self):
-        for path in ("/cardsnap/privacy", "/cardsnap/delete-account"):
-            r = self.client.get(path)
-            self.assertEqual(r.status_code, 200)
-            self.assertContains(r, "CardSnap")
 
 
 class GoogleOnlyDeleteTest(TestCase):

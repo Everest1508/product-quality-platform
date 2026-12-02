@@ -90,11 +90,9 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
-    "apps.core.middleware.HtmxMessagesMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "apps.core.middleware.CurrentCompanyMiddleware",
-    "apps.core.middleware.HtmxBoostMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
 ]
 
@@ -110,10 +108,6 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
-                "apps.core.context_processors.product_context",
-                "apps.core.context_processors.workspace_context",
-                "apps.core.context_processors.version_context",
-                "apps.notifications.context_processors.webpush",
             ],
         },
     },
@@ -166,7 +160,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # tags in this repo, so `git describe` yields only a commit hash, which is not
 # something to show a user. Bump this when cutting a release, and start a new
 # "## [Unreleased]" block in CHANGELOG.md above the one you just closed.
-APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "2.0.0")
+APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "2.1.0")
+# Where the CRM now lives. Old website addresses on this server show a "moved" page that points here.
+NEW_APP_URL = os.environ.get("NEW_APP_URL", "https://crm.beforthtech.com")
 # CardSnap cloud backup: days erased cards wait before purge_cardsnap_cards removes them; the consent text version
 # the app must have shown; days the staff-access log is kept.
 CARDSNAP_RETENTION_DAYS = int(os.environ.get("CARDSNAP_RETENTION_DAYS", "30"))

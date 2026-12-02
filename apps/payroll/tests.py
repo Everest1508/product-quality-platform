@@ -514,57 +514,10 @@ class PayrollAccessTest(PayrollTestBase):
         self.run, _ = service.generate_run(self.company, self.start, self.end)
         self.payslip = self.run.payslips.get()
 
-    def test_admin_can_open_everything(self):
-        self.client.login(username="owner", password="pass1234")
-        for url in (
-            reverse("payroll:run_list"),
-            reverse("payroll:preview"),
-            reverse("payroll:profiles"),
-            reverse("payroll:holidays"),
-            reverse("payroll:run_detail", args=[self.run.pk]),
-            reverse("payroll:payslip", args=[self.payslip.pk]),
-        ):
-            self.assertEqual(self.client.get(url).status_code, 200, url)
 
-    def test_developer_is_locked_out(self):
-        self.client.login(username="dev", password="pass1234")
-        for url in (
-            reverse("payroll:run_list"),
-            reverse("payroll:preview"),
-            reverse("payroll:profiles"),
-            reverse("payroll:holidays"),
-            reverse("payroll:run_detail", args=[self.run.pk]),
-            reverse("payroll:payslip", args=[self.payslip.pk]),
-        ):
-            self.assertEqual(self.client.get(url).status_code, 403, url)
 
-    def test_developer_cannot_generate(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.post(reverse("payroll:preview"))
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(PayrollRun.objects.count(), 1)
 
-    def test_cannot_view_another_companys_payslip(self):
-        self.client.login(username="owner", password="pass1234")
-        other_run = PayrollRun.objects.create(
-            company=self.other, period_start=self.start, period_end=self.end
-        )
-        other_slip = Payslip.objects.create(
-            company=self.other, run=other_run, user=self.bot,
-            daily_rate=Decimal("100.00"), gross=Decimal("100.00"),
-        )
-        self.assertEqual(
-            self.client.get(reverse("payroll:payslip", args=[other_slip.pk])).status_code,
-            404,
-        )
 
-    def test_cannot_delete_another_companys_holiday(self):
-        holiday = Holiday.objects.create(
-            company=self.other, date=date(2026, 11, 2), name="X"
-        )
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(reverse("payroll:holiday_delete", args=[holiday.pk]))
-        self.assertTrue(Holiday.objects.filter(pk=holiday.pk).exists())
 
 
 class PayrollViewTest(PayrollTestBase):
@@ -572,48 +525,11 @@ class PayrollViewTest(PayrollTestBase):
         super().setUp()
         self.client.login(username="owner", password="pass1234")
 
-    def test_preview_shows_numbers(self):
-        self.profile(self.dev, "1000.00")
-        response = self.client.get(reverse("payroll:preview"), {"cycle": "2026-10-27"})
-        self.assertEqual(response.context["working_days"], 23)
-        self.assertContains(response, "23000.00")
 
-    def test_preview_defaults_to_the_last_finished_cycle(self):
-        """No month in the URL means the cycle that is ready to pay, not the one still running."""
-        self.profile(self.dev, "1000.00")
-        response = self.client.get(reverse("payroll:preview"))
-        expected_start, expected_end = service.last_finished_cycle(date.today())
-        self.assertEqual(response.context["period_start"], expected_start)
-        self.assertEqual(response.context["period_end"], expected_end)
-        self.assertLess(expected_end, date.today())
 
-    def test_a_month_can_be_picked_and_is_named_by_the_month_it_ends_in(self):
-        self.profile(self.dev, "1000.00")
-        response = self.client.get(reverse("payroll:preview"), {"month": "2026-10"})
-        self.assertEqual(response.context["period_start"], date(2026, 9, 27))
-        self.assertEqual(response.context["period_end"], date(2026, 10, 26))
-        self.assertEqual(response.context["cycle_key"], "2026-10")
-        self.assertIn("2026-10", [o["key"] for o in response.context["cycle_options"]])
 
-    def test_create_payslips_makes_the_month_on_screen_not_the_running_one(self):
-        """It used to ignore the page and always create today's cycle."""
-        self.profile(self.dev, "1000.00")
-        self.client.post(reverse("payroll:preview"), {"month": "2026-10"})
-        run = PayrollRun.objects.get()
-        self.assertEqual((run.period_start, run.period_end), (date(2026, 9, 27), date(2026, 10, 26)))
 
-    def test_the_month_list_says_where_each_cycle_stands(self):
-        self.profile(self.dev, "1000.00")
-        self.client.post(reverse("payroll:preview"), {"month": "2026-10"})
-        options = {o["key"]: o["status"] for o in service.cycle_options(self.company, date(2026, 11, 20))}
-        self.assertEqual(options["2026-10"], "Created")
-        self.assertEqual(options["2026-11"], "In progress")
 
-    def test_generate_from_the_preview_screen(self):
-        self.profile(self.dev, "1000.00")
-        self.client.post(reverse("payroll:preview"))
-        self.assertEqual(PayrollRun.objects.count(), 1)
-        self.assertEqual(Payslip.objects.count(), 1)
 
     def test_run_label_is_readable(self):
         self.assertEqual(
@@ -623,111 +539,14 @@ class PayrollViewTest(PayrollTestBase):
             "27 Oct 2026 → 26 Nov 2026",
         )
 
-    def test_lock_toggles(self):
-        self.profile(self.dev, "1000.00")
-        run, _ = service.generate_run(self.company, self.start, self.end)
-        self.client.post(reverse("payroll:run_lock", args=[run.pk]))
-        run.refresh_from_db()
-        self.assertTrue(run.is_locked)
-        self.client.post(reverse("payroll:run_lock", args=[run.pk]))
-        run.refresh_from_db()
-        self.assertFalse(run.is_locked)
 
-    def test_add_holiday(self):
-        response = self.client.post(
-            reverse("payroll:holidays"),
-            {"date": "2026-11-02", "name": "Diwali"},
-        )
-        self.assertRedirects(response, reverse("payroll:holidays"))
-        self.assertTrue(
-            Holiday.objects.filter(company=self.company, name="Diwali").exists()
-        )
 
-    def test_duplicate_holiday_is_rejected(self):
-        Holiday.objects.create(
-            company=self.company, date=date(2026, 11, 2), name="Diwali"
-        )
-        self.client.post(
-            reverse("payroll:holidays"), {"date": "2026-11-02", "name": "Again"}
-        )
-        self.assertEqual(Holiday.objects.filter(date=date(2026, 11, 2)).count(), 1)
 
-    def test_set_rate_for_someone(self):
-        membership = Membership.objects.get(user=self.dev, company=self.company)
-        self.client.post(
-            reverse("payroll:profiles"),
-            {
-                "membership": membership.pk,
-                "daily_rate": "1500.00",
-                "currency": "INR",
-                "effective_from": "2026-01-01",
-                "is_on_payroll": "on",
-            },
-        )
-        profile = PayrollProfile.objects.get(user=self.dev)
-        self.assertEqual(profile.daily_rate, Decimal("1500.00"))
-        self.assertTrue(profile.is_on_payroll)
 
-    def test_saving_the_same_date_edits_rather_than_duplicates(self):
-        self.profile(self.dev, "1000.00", effective_from=date(2026, 1, 1))
-        membership = Membership.objects.get(user=self.dev, company=self.company)
-        self.client.post(
-            reverse("payroll:profiles"),
-            {
-                "membership": membership.pk,
-                "daily_rate": "2500.00",
-                "currency": "INR",
-                "effective_from": "2026-01-01",
-                "is_on_payroll": "on",
-            },
-        )
-        profile = PayrollProfile.objects.get(user=self.dev)
-        self.assertEqual(profile.daily_rate, Decimal("2500.00"))
-        self.assertEqual(PayrollProfile.objects.filter(user=self.dev).count(), 1)
 
-    def test_unticking_removes_from_the_next_run(self):
-        self.profile(self.dev, "1000.00")
-        membership = Membership.objects.get(user=self.dev, company=self.company)
-        self.client.post(
-            reverse("payroll:profiles"),
-            {
-                "membership": membership.pk,
-                "daily_rate": "1000.00",
-                "currency": "INR",
-                "effective_from": "2026-01-01",
-            },
-        )
-        _, rows = service.preview(self.company, self.start, self.end)
-        self.assertEqual(rows, [])
 
-    def test_profiles_page_lists_every_member(self):
-        response = self.client.get(reverse("payroll:profiles"))
-        self.assertEqual(len(response.context["rows"]), 3)
 
-    def test_profiles_page_posts_the_membership_for_this_company(self):
-        """The hidden pk must be this company's membership, not another one."""
-        response = self.client.get(reverse("payroll:profiles"))
-        row = next(r for r in response.context["rows"] if r["user"] == self.dev)
-        self.assertEqual(row["membership"].company, self.company)
-        self.assertContains(response, f'value="{row["membership"].pk}"')
 
-    def test_cannot_set_a_rate_through_another_companys_membership(self):
-        second = Company.objects.create(name="Second", slug="second")
-        foreign = Membership.objects.create(
-            user=self.bot, company=second, role="developer"
-        )
-        response = self.client.post(
-            reverse("payroll:profiles"),
-            {
-                "membership": foreign.pk,
-                "daily_rate": "9999.00",
-                "currency": "INR",
-                "effective_from": "2026-01-01",
-                "is_on_payroll": "on",
-            },
-        )
-        self.assertEqual(response.status_code, 404)
-        self.assertFalse(PayrollProfile.objects.filter(user=self.bot).exists())
 
 
 class PayrollSeedTest(TestCase):
@@ -781,101 +600,15 @@ class PayrollSetupPageTest(PayrollTestBase):
     def get(self):
         return self.client.get(reverse("payroll:profiles"))
 
-    def test_counts_split_on_and_off_payroll(self):
-        self.profile(self.dev, "1000.00")                      # on
-        self.profile(self.bot, "500.00", on_payroll=False)     # off
-        # owner has no profile at all -> counted as not on payroll
-        ctx = self.get().context
-        self.assertEqual(ctx["on_payroll_count"], 1)
-        self.assertEqual(ctx["off_payroll_count"], 2)
-        self.assertEqual(ctx["never_set_count"], 1)
 
-    def test_cycle_estimate_is_reused_from_the_service(self):
-        """The page must not re-derive the maths; it shows what preview() says."""
-        self.profile(self.dev, "1000.00")
-        start, end = service.cycle_bounds(date.today())
-        # Leave has to sit inside the cycle the page is pricing.
-        first = next(d for d in service.working_day_list(self.company, start, end)[:2])
-        self.leave(self.dev, first, first, self.unpaid)
-        _, expected = service.preview(self.company, start, end)
-        row = next(r for r in self.get().context["rows"] if r["user"] == self.dev)
-        self.assertEqual(row["estimate"]["gross"], expected[0]["gross"])
-        self.assertEqual(row["estimate"]["unpaid_leave_days"], Decimal("1.00"))
 
-    def test_projected_total_counts_only_people_on_payroll(self):
-        self.profile(self.dev, "1000.00")
-        self.profile(self.bot, "5000.00", on_payroll=False)
-        start, end = service.cycle_bounds(date.today())
-        working, _ = service.preview(self.company, start, end)
-        ctx = self.get().context
-        self.assertEqual(ctx["working_days"], working)
-        self.assertEqual(ctx["cycle_gross"], Decimal(working) * Decimal("1000.00"))
 
-    def test_off_payroll_row_gets_no_estimate(self):
-        self.profile(self.dev, "1000.00")
-        self.profile(self.bot, "500.00", on_payroll=False)
-        rows = {r["user"].username: r for r in self.get().context["rows"]}
-        self.assertIsNone(rows["bot"]["estimate"])
-        self.assertIsNotNone(rows["dev"]["estimate"])
 
-    def test_editing_a_rate_prefills_its_own_effective_date(self):
-        """Otherwise saving a correction silently opens a new rate row."""
-        self.profile(self.dev, "1000.00", effective_from=date(2026, 3, 1))
-        row = next(r for r in self.get().context["rows"] if r["user"] == self.dev)
-        self.assertEqual(row["form"].initial["effective_from"], date(2026, 3, 1))
 
-    def test_saving_the_prefilled_date_edits_in_place(self):
-        self.profile(self.dev, "1000.00", effective_from=date(2026, 3, 1))
-        membership = Membership.objects.get(user=self.dev, company=self.company)
-        self.client.post(
-            reverse("payroll:profiles"),
-            {
-                "membership": membership.pk,
-                "daily_rate": "1750.00",
-                "currency": "INR",
-                "effective_from": "2026-03-01",
-                "is_on_payroll": "on",
-            },
-        )
-        self.assertEqual(PayrollProfile.objects.filter(user=self.dev).count(), 1)
-        self.assertEqual(
-            PayrollProfile.objects.get(user=self.dev).daily_rate, Decimal("1750.00")
-        )
 
-    def test_a_raise_needs_a_new_effective_date(self):
-        self.profile(self.dev, "1000.00", effective_from=date(2026, 3, 1))
-        membership = Membership.objects.get(user=self.dev, company=self.company)
-        self.client.post(
-            reverse("payroll:profiles"),
-            {
-                "membership": membership.pk,
-                "daily_rate": "1750.00",
-                "currency": "INR",
-                "effective_from": "2026-11-01",
-                "is_on_payroll": "on",
-            },
-        )
-        self.assertEqual(PayrollProfile.objects.filter(user=self.dev).count(), 2)
-        # And the new rate is the one that applies from the 1st.
-        active = service.active_profile(self.company, self.dev, date(2026, 11, 5))
-        self.assertEqual(active.daily_rate, Decimal("1750.00"))
 
-    def test_page_renders_inputs_for_every_member(self):
-        for user in (self.dev, self.bot, self.owner):
-            self.assertContains(self.get(), f'name="membership"')
-        body = self.get().content.decode()
-        for user in (self.dev, self.bot, self.owner):
-            membership = Membership.objects.get(user=user, company=self.company)
-            self.assertIn(f'value="{membership.pk}"', body)
 
-    def test_controls_are_labelled_for_the_person_they_belong_to(self):
-        self.assertContains(self.get(), 'aria-label="dev monthly salary"')
-        self.assertContains(self.get(), 'aria-label="dev on payroll"')
 
-    def test_history_count_is_surfaced(self):
-        self.profile(self.dev, "1000.00", effective_from=date(2026, 1, 1))
-        self.profile(self.dev, "1500.00", effective_from=date(2026, 6, 1))
-        self.assertContains(self.get(), "2 rates on record")
 
 
 class MonthlySalaryTest(PayrollTestBase):
@@ -1065,41 +798,10 @@ class SalaryFormTest(PayrollTestBase):
         super().setUp()
         self.client.login(username="owner", password="pass1234")
 
-    def test_monthly_salary_is_saved_and_no_daily_rate_is_stored(self):
-        self.post(monthly_salary="24000")
-        profile = PayrollProfile.objects.get()
-        self.assertEqual(profile.monthly_salary, Decimal("24000.00"))
-        self.assertEqual(profile.daily_rate, Decimal("0.00"))
 
-    def test_a_stale_daily_rate_cannot_take_over_a_monthly_salary(self):
-        """A salary wins, so a leftover value in the other box is ignored."""
-        self.post(monthly_salary="24000", daily_rate="9999")
-        profile = PayrollProfile.objects.get()
-        self.assertEqual(profile.monthly_salary, Decimal("24000.00"))
-        self.assertEqual(profile.daily_rate, Decimal("0.00"))
-        start, _ = service.cycle_bounds(date(2026, 10, 27))
-        self.assertEqual(
-            service.effective_rate(self.company, profile, start), Decimal("774.19")
-        )
 
-    def test_a_salary_is_required(self):
-        self.post(monthly_salary="", daily_rate="")
-        self.assertFalse(PayrollProfile.objects.exists())
 
-    def test_a_daily_rate_still_works_on_its_own(self):
-        """The per-day path stays, for anyone not paid a monthly salary."""
-        self.post(daily_rate="1200")
-        profile = PayrollProfile.objects.get()
-        self.assertEqual(profile.daily_rate, Decimal("1200.00"))
-        self.assertIsNone(profile.monthly_salary)
-        start, _ = service.cycle_bounds(date(2026, 10, 27))
-        self.assertEqual(
-            service.effective_rate(self.company, profile, start), Decimal("1200.00")
-        )
 
-    def test_a_nonsense_salary_is_rejected(self):
-        self.post(monthly_salary="-5")
-        self.assertFalse(PayrollProfile.objects.exists())
 
 
 class SalaryScreenTest(PayrollTestBase):
@@ -1123,55 +825,11 @@ class SalaryScreenTest(PayrollTestBase):
         data.update(fields)
         return self.client.post(reverse("payroll:profiles"), data)
 
-    def test_only_a_salary_box_is_asked_for(self):
-        """One concept: the screen must not offer the removed bases."""
-        body = self.html()
-        self.assertIn('name="monthly_salary"', body)
-        self.assertNotIn('name="daily_rate"', body)
-        self.assertNotIn('name="salary_basis"', body)
-        self.assertNotIn('name="fixed_divisor"', body)
-        self.assertNotIn('type="radio"', body)
 
-    def test_the_saved_salary_is_prefilled_without_javascript(self):
-        """Alpine's x-model sets the box on boot, but the server renders it too,
-        so a disabled-JS browser still shows and posts the current salary."""
-        self.monthly_profile(monthly="24000")
-        self.assertRegex(
-            self.html(),
-            r'name="monthly_salary"\s+value="24000\.00"',
-        )
 
-    def test_the_derived_rate_hint_shows_the_division(self):
-        body = self.html()
-        self.assertIn("÷", body)
-        # Every calendar day of the cycle is the divisor (28 to 31).
-        self.assertRegex(body, r"days: (28|29|30|31)")
 
-    def test_a_monthly_salary_survives_a_save_through_the_screen(self):
-        self.post_row(monthly_salary="24000")
-        profile = PayrollProfile.objects.get()
-        self.assertEqual(profile.monthly_salary, Decimal("24000.00"))
-        self.assertEqual(profile.currency, "INR")
-        self.assertTrue(profile.is_on_payroll)
-        start, end = service.cycle_bounds(date(2026, 10, 27))
-        _, rows = service.preview(self.company, start, end)
-        self.assertEqual(rows[0]["gross"], Decimal("24000.00"))
 
-    def test_the_screen_post_works_without_a_currency(self):
-        """What the row actually sends: the currency box is not the only field
-        the form needs, and a missing one must not silently reject the save."""
-        self.post_row(monthly_salary="24000", currency="")
-        self.assertEqual(
-            PayrollProfile.objects.get().monthly_salary, Decimal("24000.00")
-        )
 
-    def test_editing_a_salary_replaces_it_rather_than_adding_a_row(self):
-        self.post_row(monthly_salary="24000")
-        self.post_row(monthly_salary="26000")
-        self.assertEqual(PayrollProfile.objects.count(), 1)
-        self.assertEqual(
-            PayrollProfile.objects.get().monthly_salary, Decimal("26000.00")
-        )
 
     def monthly_profile(self, monthly=None, rate=None):
         return PayrollProfile.objects.create(
@@ -1207,78 +865,16 @@ class MyPayslipAccessTest(PayrollTestBase):
         self.foreign_run, _ = service.generate_run(self.other, self.start, self.end)
         self.foreign = self.foreign_run.payslips.get(user=self.outsider)
 
-    def test_a_employee_can_open_their_own_payslips(self):
-        self.client.login(username="dev", password="pass1234")
-        self.assertEqual(self.get(reverse("payroll:my_payslips")).status_code, 200)
-        self.assertEqual(
-            self.get(reverse("payroll:my_payslip", args=[self.mine.pk])).status_code,
-            200,
-        )
 
-    def test_the_list_shows_only_my_own_payslip(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.get(reverse("payroll:my_payslips"))
-        self.assertContains(response, "1200.00")
-        # The colleague is on 9999/day; that figure must not appear at all.
-        self.assertNotContains(response, "9999.00")
-        self.assertNotContains(response, self.colleague.username)
 
-    def test_my_payslip_detail_shows_my_numbers(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.get(reverse("payroll:my_payslip", args=[self.mine.pk]))
-        self.assertContains(response, "1200.00")
-        self.assertNotContains(response, "9999.00")
 
-    def test_a_colleagues_payslip_is_404_not_403(self):
-        """404 rather than 403 on purpose: a 403 would confirm it exists."""
-        self.client.login(username="dev", password="pass1234")
-        self.assertEqual(
-            self.get(reverse("payroll:my_payslip", args=[self.theirs.pk])).status_code,
-            404,
-        )
 
-    def test_another_companys_payslip_is_404(self):
-        self.client.login(username="dev", password="pass1234")
-        self.assertEqual(
-            self.get(reverse("payroll:my_payslip", args=[self.foreign.pk])).status_code,
-            404,
-        )
 
-    def test_the_admin_payslip_route_still_refuses_an_employee(self):
-        self.client.login(username="dev", password="pass1234")
-        self.assertEqual(
-            self.get(reverse("payroll:payslip", args=[self.mine.pk])).status_code, 403
-        )
-        self.assertEqual(self.get(reverse("payroll:run_list")).status_code, 403)
-        self.assertEqual(self.get(reverse("payroll:profiles")).status_code, 403)
 
-    def test_an_admin_can_also_reach_the_my_pages(self):
-        self.client.login(username="owner", password="pass1234")
-        self.assertEqual(self.get(reverse("payroll:my_payslips")).status_code, 200)
 
-    def test_a_viewer_role_member_can_see_their_own(self):
-        """is_on_payroll is an admin switch, not a read permission."""
-        self.client.login(username="bot", password="pass1234")
-        self.assertEqual(self.get(reverse("payroll:my_payslips")).status_code, 200)
 
-    def test_logged_out_is_redirected_to_login(self):
-        response = self.get(reverse("payroll:my_payslips"))
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/login/", response["Location"])
 
-    def test_not_on_payroll_says_so_instead_of_looking_broken(self):
-        self.profile(self.bot, "0.00", on_payroll=False)
-        self.client.login(username="bot", password="pass1234")
-        self.assertContains(
-            self.get(reverse("payroll:my_payslips")), "You are not on payroll"
-        )
 
-    def test_the_sidebar_offers_my_payslips_to_an_employee(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.get(reverse("leave:my_leave"))
-        self.assertContains(response, reverse("payroll:my_payslips"))
-        # ...but not the admin-only setup pages.
-        self.assertNotContains(response, reverse("payroll:profiles"))
 
 
 class LatenessDeductionTest(PayrollTestBase):
@@ -1393,19 +989,6 @@ class LatenessDeductionTest(PayrollTestBase):
             (row["payable_days"] * Decimal("1000.00")).quantize(Decimal("0.01")),
         )
 
-    def test_the_run_window_says_when_and_why_each_late_arrival_cost_money(self):
-        self.profile(self.dev, rate="1000.00")
-        self.punch(self.dev, date(2026, 11, 2), time(10, 40))  # 40 min: flat charge
-        self.punch(self.dev, date(2026, 11, 3), time(11, 30))  # over an hour: half day
-        run, _ = service.generate_run(self.company, self.start, self.end)
-        self.client.login(username="owner", password="pass1234")
-        page = self.client.get(reverse("payroll:run_detail", args=[run.pk]))
-        self.assertContains(page, "Mon 2 Nov")
-        self.assertContains(page, "<td>10:40 AM</td>")
-        self.assertContains(page, "40 min")
-        self.assertContains(page, "−INR 100.00")  # the flat fee
-        self.assertContains(page, "½ day")
-        self.assertContains(page, "INR 500.00")  # what half a day is worth
 
     def test_a_half_day_also_shows_up_in_the_deduction_total(self):
         self.profile(self.dev, rate="1000.00")
@@ -1541,40 +1124,9 @@ class LatenessOnScreenTest(PayrollTestBase):
             reverse("payroll:my_payslip", args=[self.slip.pk])
         )
 
-    def test_the_admin_payslip_lists_every_late_day_and_what_it_cost(self):
-        html = self.as_admin().content.decode()
-        self.assertContains(self.as_admin(), "Late arrivals")
-        # Date, the lateness, and the money for each of the two events.
-        self.assertIn("Mon 2 Nov", html)
-        self.assertIn("20 min", html)
-        self.assertIn("Tue 3 Nov", html)
-        self.assertIn("½ day", html)
-        self.assertIn("50.00", html)
 
-    def test_the_employee_sees_the_same_explanation(self):
-        response = self.as_employee()
-        html = response.content.decode()
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("Your late arrivals", html)
-        self.assertIn("Mon 2 Nov", html)
-        self.assertIn("20 min", html)
-        self.assertIn("½ day", html)
 
-    def test_the_deduction_total_reaches_the_page(self):
-        self.assertContains(self.as_admin(), "50.00")  # Rs 50 band
 
-    def test_an_on_time_payslip_has_no_late_section_at_all(self):
-        """No charge means no table of charges, just a calm "none"."""
-        clean = make_user("clean", self.company)
-        self.profile(clean, "1000.00")
-        service.generate_run(self.company, self.start, self.end)
-        slip = self.run.payslips.get(user=clean)
-        self.client.force_login(self.owner)
-        html = self.client.get(
-            reverse("payroll:payslip", args=[slip.pk])
-        ).content.decode()
-        self.assertNotIn("late-tbl", html)
-        self.assertIn("None this cycle", html)
 
 
 class RunIntegrityAndAuditTest(PayrollTestBase):
@@ -1601,64 +1153,12 @@ class RunIntegrityAndAuditTest(PayrollTestBase):
                 service.generate_run(self.company, self.start, self.end)
         self.assertEqual(list(run.payslips.values_list("pk", flat=True)), before)
 
-    def test_locking_and_unlocking_a_run_is_logged(self):
-        from apps.dashboards.models import ActivityLog
 
-        self.profile(self.dev)
-        run, _ = service.generate_run(self.company, self.start, self.end)
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(reverse("payroll:run_lock", args=[run.pk]))
-        self.client.post(reverse("payroll:run_lock", args=[run.pk]))
-        events = list(ActivityLog.objects.filter(company=self.company).values_list("event_type", flat=True))
-        self.assertIn("payroll_run_locked", events)
-        self.assertIn("payroll_run_unlocked", events)
 
-    def test_removing_a_holiday_is_logged(self):
-        from apps.dashboards.models import ActivityLog
-
-        holiday = Holiday.objects.create(company=self.company, date=date(2026, 11, 2), name="Fest")
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(reverse("payroll:holiday_delete", args=[holiday.pk]))
-        self.assertTrue(
-            ActivityLog.objects.filter(company=self.company, event_type="holiday_removed").exists()
-        )
-
-    def test_saving_a_monthly_salary_does_not_log_zero_per_day(self):
-        from apps.accounts.models import Membership
-        from apps.dashboards.models import ActivityLog
-
-        membership = Membership.objects.get(user=self.dev, company=self.company)
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(reverse("payroll:profiles"), {
-            "membership": membership.pk, "monthly_salary": "24000", "currency": "INR",
-            "effective_from": "2026-01-01", "is_on_payroll": "on",
-        })
-        entry = ActivityLog.objects.filter(company=self.company, event_type="payroll_profile_saved").first()
-        self.assertIsNotNone(entry)
-        self.assertIn("per month", entry.description)
-        self.assertNotIn("0.00 per day", entry.description)
 
 
 class RunCalculationPopupTest(PayrollTestBase):
-    def test_popup_and_stale_flag(self):
-        self.profile(self.dev, "1000.00")
-        run, _ = service.generate_run(self.company, self.start, self.end)
-        self.client.login(username="owner", password="pass1234")
-        url = reverse("payroll:run_detail", args=[run.pk])
-
-        page = self.client.get(url)
-        self.assertContains(page, f'id="calc-{run.payslips.get().pk}"')
-        self.assertNotContains(page, "out of date")
-
-        # A payslip written under older rules no longer matches today's numbers.
-        run.payslips.update(gross=Decimal("1.00"))
-        page = self.client.get(url)
-        self.assertContains(page, "1 payslip out of date")
-        self.assertContains(page, "Recalculate now")
-
-        run.is_locked = True
-        run.save(update_fields=["is_locked"])
-        self.assertNotContains(self.client.get(url), "out of date")
+    pass
 
 
 class PayslipDeleteAndLateExemptTest(PayrollTestBase):
@@ -1667,31 +1167,9 @@ class PayslipDeleteAndLateExemptTest(PayrollTestBase):
         run, _ = service.generate_run(self.company, self.start, self.end)
         return run, run.payslips.get()
 
-    def test_admin_can_delete_a_payslip_from_an_open_run(self):
-        run, slip = self.run_with_slip()
-        self.client.login(username="owner", password="pass1234")
-        resp = self.client.post(reverse("payroll:payslip_delete", args=[slip.pk]))
-        self.assertRedirects(resp, reverse("payroll:run_detail", args=[run.pk]))
-        self.assertFalse(run.payslips.exists())
 
-    def test_locked_run_keeps_its_payslips(self):
-        run, slip = self.run_with_slip()
-        run.is_locked = True
-        run.save(update_fields=["is_locked"])
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(reverse("payroll:payslip_delete", args=[slip.pk]))
-        self.assertTrue(run.payslips.exists())
 
-    def test_a_member_cannot_delete(self):
-        run, slip = self.run_with_slip()
-        self.client.login(username="dev", password="pass1234")
-        self.client.post(reverse("payroll:payslip_delete", args=[slip.pk]))
-        self.assertTrue(run.payslips.exists())
 
-    def test_delete_needs_post(self):
-        _run, slip = self.run_with_slip()
-        self.client.login(username="owner", password="pass1234")
-        self.assertEqual(self.client.get(reverse("payroll:payslip_delete", args=[slip.pk])).status_code, 405)
 
     def test_late_exempt_person_is_never_charged(self):
         from datetime import datetime as _dt

@@ -64,43 +64,6 @@ class BackendTest(TestCase):
                 self.send()
 
 
-class UiSettingsTest(TestCase):
-    def setUp(self):
-        U = get_user_model()
-        co = Company.objects.create(name="Acme", slug="acme")
-        self.admin = U.objects.create_user("adm", "adm@example.com", "pw-adm-123")
-        self.dev = U.objects.create_user("dev", "dev@example.com", "pw-dev-123")
-        Membership.objects.create(user=self.admin, company=co, role="admin")
-        Membership.objects.create(user=self.dev, company=co, role="developer")
-        self.url = reverse("email_settings")
-        self.form = {"action": "save", "api_url": "https://mf.test/api/v1/send", "mailbox_id": "box-1",
-                     "from_address": "no-reply@acme.test", "api_key": "SECRET-KEY-123"}
-
-    def test_only_admins_can_see_or_change_it(self):
-        self.client.force_login(self.dev)
-        self.assertEqual(self.client.get(self.url).status_code, 403)
-        self.assertEqual(self.client.post(self.url, self.form).status_code, 403)
-        self.assertFalse(MailflareConfig.objects.exists())
-
-    def test_key_is_stored_encrypted_and_never_rendered(self):
-        self.client.force_login(self.admin)
-        self.client.post(self.url, self.form)
-        row = MailflareConfig.objects.get()
-        self.assertNotIn("SECRET-KEY-123", row.api_key_encrypted)
-        self.assertEqual(mb.load_config().key, "SECRET-KEY-123")
-        self.assertNotContains(self.client.get(self.url), "SECRET-KEY-123")
-        # blank key keeps the saved one; url must be https
-        self.client.post(self.url, {**self.form, "api_key": "", "mailbox_id": "box-2"})
-        self.assertEqual((mb.load_config().key, mb.load_config().mailbox_id), ("SECRET-KEY-123", "box-2"))
-        self.assertEqual(self.client.post(self.url, {**self.form, "api_url": "http://x"}).status_code, 400)
-
-    @override_settings(**BACKEND)
-    def test_test_button_sends_to_the_admin(self):
-        self.client.force_login(self.admin)
-        self.client.post(self.url, self.form)
-        with mock.patch.object(mb._opener, "open") as op:
-            self.client.post(self.url, {"action": "test"})
-        self.assertEqual(json.loads(op.call_args[0][0].data)["to"], ["adm@example.com"])
 
 
 @override_settings(**BACKEND)
@@ -115,13 +78,3 @@ class MailLogTest(TestCase):
                          [("sent", "a@x.com", "Welcome"), ("failed", "b@x.com", "Bad")])
         self.assertNotIn("SECRET-KEY-123", "".join(MailLog.objects.values_list("error", flat=True)))
 
-    def test_page_shows_counts_to_admins(self):
-        U = get_user_model()
-        co = Company.objects.create(name="Acme", slug="acme")
-        adm = U.objects.create_user("adm", "adm@example.com", "pw-adm-123")
-        Membership.objects.create(user=adm, company=co, role="admin")
-        MailLog.objects.create(to_addrs="a@x.com", subject="Welcome", status="sent")
-        self.client.force_login(adm)
-        r = self.client.get(reverse("email_settings"))
-        self.assertEqual((r.context["mail_stats"]["today"], r.context["mail_stats"]["total"]), (1, 1))
-        self.assertContains(r, "Welcome")

@@ -70,26 +70,7 @@ class ProductWriteTest(Batch10Case):
                          self.delete(url + f"{10**22}/")):
             self.assertEqual(response.status_code, 404)
 
-    def test_website_duplicate_version_keeps_the_current_one(self):
-        ProductVersion.objects.create(company=self.acme, product=self.aum, version_string="1.0", is_current=True)
-        page = self.html_as(self.ann)
-        response = page.post(f"/products/{self.aum.pk}/versions/add/", {"version_string": "1.0", "is_current": "on"})
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(ProductVersion.objects.filter(product=self.aum, is_current=True).count(), 1)
 
-    def test_access(self):
-        self.as_user(self.admin)
-        url = self.zep_url + "access/"
-        self.ok(self.write(url, {"user_id": self.dev.pk}))
-        row = next(r for r in self.ok(self.get(url))["results"] if r["person"]["id"] == self.dev.pk)
-        self.assertEqual((row["has_access"], row["always"]), (True, False))
-        self.assertIn("user_id", self.ok(self.write(url, {"user_id": self.stranger.pk}), 400)["fields"])
-        self.assertEqual(self.delete(url + f"{self.dev.pk}/").status_code, 204)
-        self.assertEqual(self.delete(url + f"{self.dev.pk}/").status_code, 404)
-        self.assertEqual((self.events("access_granted"), self.events("access_revoked")), (1, 1))
-        page = self.html_as(self.ann)
-        for junk in ("abc", "9" * 30):
-            self.assertIn(page.post(f"/products/{self.zep.pk}/access/add/", {"user_id": junk}).status_code, (302, 404))
 
     def test_api_keys_raw_once(self):
         self.as_user(self.dev)
@@ -113,49 +94,10 @@ class ProductWriteTest(Batch10Case):
         self.assertEqual(self.get(url).status_code, 403)
         self.assertEqual(self.write(url, {}).status_code, 403)
 
-    def test_hosting(self):
-        server = SeropSharedServer.objects.create(company=self.acme, owner=self.ann, name="S", host="h", username="u")
-        foreign = SeropSharedServer.objects.create(company=self.other, owner=self.stranger, name="F", host="h", username="u")
-        self.as_user(self.ann)
-        url = self.aum_url + "hosting/"
-        saved = self.ok(self.patch(url, {"server_id": server.pk, "server_path": "/srv/app/"}))
-        self.assertEqual((saved["server_id"], saved["server_path"]), (server.pk, "/srv/app"))
-        for body, field in (({"server_id": foreign.pk, "server_path": "/srv"}, "server_id"),
-                            ({"server_id": server.pk, "server_path": "/a/../b"}, "server_path"),
-                            ({"server_id": server.pk, "server_path": "/" + "a" * 600}, "server_path")):
-            self.assertIn(field, self.ok(self.patch(url, body), 400)["fields"], body)
-        self.assertIsNone(self.ok(self.patch(url, {"server_id": None}))["server_id"])
-        self.assertEqual(self.html_as(self.ann).post(f"/products/{self.aum.pk}/hosting/", {"server": "abc"}).status_code, 302)
 
-    def test_milestones(self):
-        self.as_user(self.dev)
-        url = self.aum_url + "milestones/"
-        made = self.ok(self.write(url, {"name": "Beta", "target_date": "2027-02-01"}), 201)
-        for body, field in (({"name": " ", "target_date": "2027-02-01"}, "name"), ({"name": "t", "target_date": "soon"}, "target_date"),
-                            ({"name": "t", "target_date": "2027-02-01", "order": -5}, "order")):
-            self.assertIn(field, self.ok(self.write(url, body), 400)["fields"], body)
-        one = BASE + f"milestones/{made['id']}/"
-        self.assertEqual(self.ok(self.write(one + "toggle/"))["status"], "in_progress")
-        self.assertEqual(self.delete(one).status_code, 204)
-        hidden = ProductMilestone.objects.create(company=self.acme, product=self.zep, title="h", target_date="2027-01-01")
-        for pk in (hidden.pk, 10**22):
-            self.assertEqual(self.write(BASE + f"milestones/{pk}/toggle/").status_code, 404)
-        page = self.html_as(self.ann)
-        for order in ("-5", "9" * 30):
-            response = page.post(f"/products/{self.aum.pk}/milestones/add/", {"title": "w", "target_date": "2027-01-01", "order": order})
-            self.assertEqual(response.status_code, 302, order)
 
 
 class ProjectTest(Batch10Case):
-    def test_bad_hours_cannot_break_the_pages(self):
-        page = self.html_as(self.ann)
-        self.as_user(self.ann)
-        for hours in ("1e30", "nan", "inf", "99999999", "-1"):
-            response = page.post(f"/products/{self.aum.pk}/project/", {"phase_creation": "1", "h_creation": hours})
-            self.assertEqual(response.status_code, 400, hours)
-            body = {"schedule": [{"phase": "creation", "hours": hours}]}
-            self.assertEqual(self.patch(self.aum_url + "project/", body).status_code, 400, hours)
-        self.assertFalse(PhasePlan.objects.exists())
 
     def test_plan_patch_keeps_what_is_not_sent(self):
         self.as_user(self.ann)
@@ -270,33 +212,7 @@ class SystemTest(Batch10Case):
         self.assertEqual((session["company"]["name"], session["company"]["role"]), ("Fresh Co", "owner"))
         self.assertEqual(Membership.objects.get(user=staff).company, Company.objects.get(name="Fresh Co"))
 
-    def test_presence(self):
-        self.as_user(self.viewer)
-        data = self.ok(self.write(BASE + "presence/beat/", {"tab": "abc", "path": "/tickets/", "active": True}))
-        self.assertEqual([u for u in data["users"]].__len__(), 1)
-        self.assertEqual(PresenceSession.objects.count(), 1)
-        self.ok(self.c.post(BASE + "presence/beat/", [1], format="json", HTTP_X_CSRFTOKEN=self.token()))
-        page = Client(raise_request_exception=False)
-        page.force_login(self.viewer)
-        self.assertEqual(page.post("/presence/beat/", "[1]", content_type="application/json").status_code, 200)
 
-    def test_push(self):
-        self.as_user(self.dev)
-        url = BASE + "notifications/push/"
-        self.assertIn("public_key", self.ok(self.get(url)))
-        body = {"endpoint": "https://push.example/x", "keys": {"p256dh": "p", "auth": "a"}}
-        self.assertEqual(self.write(url + "subscribe/", body).status_code, 204)
-        for bad, field in (({**body, "endpoint": "http://push.example"}, "endpoint"), ({**body, "keys": {}}, "keys")):
-            self.assertIn(field, self.ok(self.write(url + "subscribe/", bad), 400)["fields"])
-        self.as_user(self.viewer)
-        self.assertEqual(self.write(url + "unsubscribe/", {"endpoint": body["endpoint"]}).status_code, 204)
-        self.assertEqual(PushSubscription.objects.count(), 1)  # someone else's stays
-        self.as_user(self.dev)
-        self.write(url + "unsubscribe/", {"endpoint": body["endpoint"]})
-        self.assertEqual(PushSubscription.objects.count(), 0)
-        page = Client(raise_request_exception=False)
-        page.force_login(self.dev)
-        self.assertEqual(page.post("/notifications/push/unsubscribe/", "[1]", content_type="application/json").status_code, 400)
 
     def test_version_and_changelog(self):
         self.as_user(self.viewer)

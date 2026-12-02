@@ -4,7 +4,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from apps.core.icons import ICON_CHOICES, ICON_NAMES, render_icon
+from apps.core.icons import ICON_CHOICES, ICON_NAMES
 from apps.leave import service
 from apps.leave.models import LeavePolicy, LeaveRequest
 

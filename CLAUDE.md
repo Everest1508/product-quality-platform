@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+> **Since 2.1.0 this server is API only.** The website (templates, CSS, htmx pages) is gone; its last version is on branch `backup/html-ui`. What remains: `/api/web/v1` (React app), `/api/v1`, `/api/serop`, `/api/app-auth`, the lead webhook, websockets, Django admin, and the Serop sign-in page (`/oauth/authorize`). Every other address shows `templates/moved.html`, which points to `NEW_APP_URL` (default `https://crm.beforthtech.com`). Older sections below that talk about templates, htmx, toasts, dropdowns and page views describe the removed website.
+
 ## Commands
 
 The virtualenv lives at `venv/`. Prefix commands with `venv/bin/python` or activate it first.

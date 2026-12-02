@@ -111,90 +111,16 @@ class TicketNumberTest(TestCase):
         self.assertEqual((a.number, b.number, self.p1.ticket_counter, self.p1.key), (1, 2, 2, "AUM"))
 
 
-class TicketKeyScreensTest(TestCase):
-    def setUp(self):
-        # Search leaves tickets out by default; these tests are about finding one by its key.
-        patcher = patch("apps.core.search.SEARCH_TICKETS", True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.company = Company.objects.create(name="Acme", slug="acme")
-        self.owner = User.objects.create_user("own", "o@t.local", "pass1234")
-        Membership.objects.create(user=self.owner, company=self.company, role="owner")
-        self.product = Product.objects.create(company=self.company, name="AU-Marketing", slug="aum")
-        self.ticket = Ticket.objects.create(company=self.company, product=self.product, title="Banner is broken", created_by=self.owner)
-        self.client.login(username="own", password="pass1234")
-
-    def test_list_board_and_detail_show_the_key(self):
-        for url in (reverse("tickets:ticket_list"), reverse("tickets:ticket_board"),
-                    reverse("tickets:ticket_detail", args=[self.ticket.pk])):
-            self.assertContains(self.client.get(url), "AUM-001")
-
-    def test_creating_a_ticket_reports_its_key(self):
-        res = self.client.post(reverse("products:product_ticket_create", args=[self.product.pk]),
-                               {"title": "Second", "ticket_type": "bug", "priority": "medium"}, follow=True)
-        self.assertContains(res, "Ticket AUM-002 created")
-
-    def test_search_finds_by_key_in_any_spelling(self):
-        for q in ("AUM-001", "aum-1", "AUM001", "aum 1"):
-            body = self.client.get(reverse("search"), {"q": q}).json()
-            titles = [i["title"] for g in body["groups"] for i in g["items"]]
-            self.assertIn("AUM-001 Banner is broken", titles, q)
-
-    def test_search_still_finds_the_old_hash_number(self):
-        body = self.client.get(reverse("search"), {"q": f"#{self.ticket.pk}"}).json()
-        titles = [i["title"] for g in body["groups"] for i in g["items"]]
-        self.assertIn("AUM-001 Banner is broken", titles)
-
-    def test_search_by_bare_key_lists_that_products_tickets(self):
-        body = self.client.get(reverse("search"), {"q": "AUM"}).json()
-        titles = [i["title"] for g in body["groups"] for i in g["items"]]
-        self.assertIn("AUM-001 Banner is broken", titles)
-
-    def test_product_form_validates_and_saves_the_key(self):
-        other = Product.objects.create(company=self.company, name="Other App", slug="other-app")
-        url = reverse("products:product_edit", args=[self.product.pk])
-        bad = self.client.post(url, {"name": "AU-Marketing", "key": other.key, "default_environment": "production"})
-        self.assertContains(bad, "already uses")
-        worse = self.client.post(url, {"name": "AU-Marketing", "key": "1x!", "default_environment": "production"})
-        self.assertContains(worse, "starting with a letter")
-        ok = self.client.post(url, {"name": "AU-Marketing", "key": "mkt", "default_environment": "production"})
-        self.assertEqual(ok.status_code, 302)
-        self.product.refresh_from_db()
-        self.assertEqual(self.product.key, "MKT")
-        self.assertContains(self.client.get(reverse("tickets:ticket_list")), "MKT-001")
 
 
-class KeySuggestEndpointTest(TestCase):
-    def setUp(self):
-        self.company = Company.objects.create(name="Acme", slug="acme")
-        self.owner = User.objects.create_user("own", "o@t.local", "pass1234")
-        Membership.objects.create(user=self.owner, company=self.company, role="owner")
-        self.dev = User.objects.create_user("dev", "d@t.local", "pass1234")
-        Membership.objects.create(user=self.dev, company=self.company, role="developer")
-        self.product = Product.objects.create(company=self.company, name="AU-Marketing", slug="aum")
 
-    def suggest(self, **params):
-        return self.client.get(reverse("products:product_key_suggest"), params)
 
-    def test_suggests_from_the_name_as_it_is_typed(self):
-        self.client.login(username="own", password="pass1234")
-        self.assertEqual(self.suggest(name="AU-HRMS").json(), {"key": "AUH"})
 
-    def test_avoids_a_key_the_company_already_uses(self):
-        self.client.login(username="own", password="pass1234")
-        self.assertEqual(self.suggest(name="AU Marketing").json(), {"key": "AUM2"})
 
-    def test_the_product_being_edited_does_not_clash_with_itself(self):
-        self.client.login(username="own", password="pass1234")
-        res = self.suggest(name="AU-Marketing", product=self.product.pk)
-        self.assertEqual(res.json(), {"key": "AUM"})
 
-    def test_only_owners_and_admins_can_ask(self):
-        self.client.login(username="dev", password="pass1234")
-        self.assertEqual(self.suggest(name="Anything").status_code, 403)
 
-    def test_the_create_form_wires_the_name_to_the_prefix(self):
-        self.client.login(username="own", password="pass1234")
-        body = self.client.get(reverse("products:product_create")).content.decode()
-        self.assertIn("product-name", body)
-        self.assertIn(reverse("products:product_key_suggest"), body)
+
+
+
+
+

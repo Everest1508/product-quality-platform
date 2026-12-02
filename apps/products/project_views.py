@@ -90,45 +90,10 @@ def board_cards(request):
     return cards
 
 
-class ProjectsBoardView(CompanyMemberRequiredMixin, View):
-    def get(self, request):
-        cards = board_cards(request)
-        q = request.GET.get("q", "").strip()
-        lead = request.GET.get("lead", "")
-        columns = [{"key": k, "label": l, "cards": [c for c in cards if c["stage"] == k]} for k, l in lc.STAGES]
-        return render(request, "products/projects_board.html", {
-            "view": "board", "columns": columns, "total": len(cards),
-            "can_add": request.company_role in ("owner", "admin"), "stages": lc.STAGES,
-            "search": q, "current_lead": lead, "current_late": request.GET.get("late"), "current_crunch": request.GET.get("crunch"),
-            "leads": get_user_model().objects.filter(pk__in=accessible_products(request.user, request.company).exclude(lead=None).values("lead")),
-        })
 
 
-class ProjectQuickAddView(CompanyAdminRequiredMixin, View):
-    """`+ Add project` at the foot of a column: a name, and it starts in that phase."""
-
-    def post(self, request):
-        name = request.POST.get("name", "").strip()[:255]
-        stage = request.POST.get("stage", "creation")
-        back = "products:project_board"
-        if not name:
-            return _respond(request, False, "Give the project a name.", back)
-        if stage not in lc.LABELS:
-            stage = "creation"
-        lc.create_project(request.company, request.user, request.company_role, name, stage=stage)
-        return _respond(request, True, f"{name} added in {lc.LABELS[stage]}.", back)
 
 
-class ProjectMoveView(CompanyMemberRequiredMixin, View):
-    def post(self, request, pk):
-        product = get_object_or_404(Product, pk=pk, company=request.company)
-        require_product_access(request, product)
-        back = request.POST.get("next") or "products:project_board"
-        try:
-            lc.move_stage(product, request.POST.get("to", ""), request.POST.get("reason", ""), request.user, request.company_role)
-        except lc.LifecycleError as exc:
-            return _respond(request, False, str(exc), back)
-        return _respond(request, True, f"{product.name} moved to {lc.LABELS[product.stage]}.", back)
 
 
 def _people(request):
@@ -149,47 +114,8 @@ def _members(request, product=None):
     return User.objects.filter(memberships__company=request.company).order_by("username").distinct()
 
 
-class ProjectLifecycleView(CompanyMemberRequiredMixin, View):
-    def get(self, request, pk):
-        product = get_object_or_404(Product, pk=pk, company=request.company)
-        require_product_access(request, product)
-        kind = request.GET.get("kind", "")
-        who = row_id(request.GET.get("who", ""))
-        entries = product.log_entries.select_related("author").prefetch_related("mentions")
-        if request.GET.get("mine") == "1":
-            entries = entries.filter(mentions=request.user)
-        if kind in dict(KIND_FILTERS) and kind:
-            entries = entries.filter(kind=kind)
-        if who:
-            entries = entries.filter(author_id=who)
-        today = timezone.localdate()
-        card = _card(product, today)
-        segs = lc.history(product)
-        by_stage = {}
-        for s in segs:
-            by_stage[s["stage"]] = by_stage.get(s["stage"], 0) + s["days"]
-        return render(request, "products/project_lifecycle.html", {
-            "product": product, "card": card, "nodes": _journey(card, product), "entries": entries[:200],
-            "can_work": lc.can_work(request.user, product, request.company_role), "next_stage": lc.next_stage(product),
-            "kind": kind, "kind_filters": KIND_FILTERS, "who": who, "mine": request.GET.get("mine") == "1",
-            "pod": card["pod"], "stage_days": [(k, l, by_stage.get(k, 0), card["plans"].get(k)) for k, l in lc.STAGES if k in card["enabled"]],
-            "crunch": [(c, lc.crunch_state(c, today)) for c in product.crunch_items.all()],
-            "mention_people": [{"username": u.username, "name": u.get_full_name() or u.username} for u in lc.taggable_users(product)],
-            "stages": lc.STAGES, "labels": lc.LABELS,
-            "compose_kinds": [("update", "Update"), ("blocker", "Blocker"), ("decision", "Decision"), ("correction", "Correction")],
-        })
 
 
-class ProjectLogAddView(CompanyMemberRequiredMixin, View):
-    def post(self, request, pk):
-        product = get_object_or_404(Product, pk=pk, company=request.company)
-        require_product_access(request, product)
-        back = redirect_url(product)
-        try:
-            lc.add_entry(product, request.user, request.company_role, request.POST.get("kind", "update"), request.POST.get("body", ""))
-        except lc.LifecycleError as exc:
-            return _respond(request, False, str(exc), back)
-        return _respond(request, True, "Added to the log.", back)
 
 
 def redirect_url(product):
@@ -214,106 +140,9 @@ def _team_from(request, post):
     return users.get(lead_id), [users[i] for i in ids if i in users]
 
 
-class ProjectDetailsView(CompanyMemberRequiredMixin, View):
-    """The plan: dates, Pod, stack, SRS, phases, schedule and Crunch items."""
-
-    def _context(self, request, product, error=""):
-        today = timezone.localdate()
-        card = _card(product, today)
-        return {
-            "product": product, "card": card, "members": _people(request), "error": error, "stages": lc.STAGES,
-            "can_work": lc.can_work(request.user, product, request.company_role), "presets": lc.PRESETS,
-            "pod_ids": {u.pk for u in card["pod"]}, "plans": card["plans"],
-            "crunch": [(c, lc.crunch_state(c, today)) for c in product.crunch_items.all()],
-            "rows": [(k, l, k in card["enabled"], card["plans"].get(k)) for k, l in lc.STAGES],
-            "on_map": {k: k in card["enabled"] for k, _ in lc.STAGES},
-        }
-
-    def get(self, request, pk):
-        product = get_object_or_404(Product, pk=pk, company=request.company)
-        require_product_access(request, product)
-        return redirect(reverse("products:product_detail", kwargs={"pk": pk}) + "#plan")
-
-    def post(self, request, pk):
-        product = get_object_or_404(Product, pk=pk, company=request.company)
-        require_product_access(request, product)
-        if not lc.can_work(request.user, product, request.company_role):
-            messages.error(request, "Only the project lead, the Pod, owners and admins can change the plan.")
-            return redirect("products:project_details", pk=pk)
-        post = request.POST
-        phases = [k for k in lc.KEYS if post.get(f"phase_{k}")]
-        tags = [t for t in post.get("tech_stack", "").replace("\n", ",").split(",")]
-        try:
-            lc.save_plan(product, user=request.user, start=post.get("start_date"), end=post.get("end_date"),
-                         tech_stack=tags, srs=post.get("srs", ""), phases=phases, schedule=_schedule_from(post))
-            if request.company_role in ("owner", "admin") or lc.is_pod(request.user, product):
-                lead, members = _team_from(request, post)
-                lc.set_team(product, lead, members, request.user)
-        except lc.LifecycleError as exc:
-            product.refresh_from_db()
-            return render(request, "products/project_details.html", self._context(request, product, str(exc)), status=400)
-        messages.success(request, "Project plan saved.")
-        return redirect(reverse("products:product_detail", kwargs={"pk": pk}) + "#plan")
 
 
-class ProjectCrunchAddView(CompanyMemberRequiredMixin, View):
-    def post(self, request, pk):
-        product = get_object_or_404(Product, pk=pk, company=request.company)
-        require_product_access(request, product)
-        back = redirect_url(product)
-        try:
-            lc.add_crunch(product, request.user, request.company_role, request.POST.get("feature"), request.POST.get("due"), request.POST.get("reason", ""))
-        except lc.LifecycleError as exc:
-            return _respond(request, False, str(exc), request.POST.get("next") or back)
-        return _respond(request, True, "Crunch item added.", request.POST.get("next") or back)
 
 
-class ProjectCrunchDoneView(CompanyMemberRequiredMixin, View):
-    def post(self, request, pk):
-        item = get_object_or_404(CrunchItem, pk=pk, company=request.company)
-        require_product_access(request, item.product)
-        try:
-            lc.finish_crunch(item, request.user, request.company_role)
-        except lc.LifecycleError as exc:
-            return _respond(request, False, str(exc), redirect_url(item.product))
-        return _respond(request, True, f"{item.feature} marked done.", request.POST.get("next") or redirect_url(item.product))
 
 
-class ProjectNewView(CompanyAdminRequiredMixin, View):
-    """Create a project with its whole plan in one go (owners and admins create products)."""
-
-    def get(self, request):
-        stub = Product(company=request.company, name="", stage="creation", phases=[])
-        return render(request, "products/project_new.html", {
-            "members": _people(request), "stages": lc.STAGES, "presets": lc.PRESETS, "error": "", "posted": {},
-            "rows": [(k, l, True, None) for k, l in lc.STAGES], "pod_ids": {request.user.pk}, "stub": stub,
-            "on_map": {k: True for k, _ in lc.STAGES},
-        })
-
-    def post(self, request):
-        post = request.POST
-        name = post.get("name", "").strip()[:255]
-        phases = [k for k in lc.KEYS if post.get(f"phase_{k}")]
-        lead, members = _team_from(request, post)
-
-        def again(error):
-            return render(request, "products/project_new.html", {
-                "members": _people(request), "stages": lc.STAGES, "presets": lc.PRESETS, "error": error, "posted": post,
-                "rows": [(k, l, k in phases or not phases, None) for k, l in lc.STAGES],
-                "on_map": {k: (k in phases or not phases) for k, _ in lc.STAGES},
-                "pod_ids": {m.pk for m in members}, "stub": Product(name=name),
-            }, status=400)
-
-        if not name:
-            return again("Give the project a name.")
-        try:
-            product = lc.create_project(
-                request.company, request.user, request.company_role, name, description=post.get("description", ""),
-                start=post.get("start_date"), end=post.get("end_date"),
-                tech_stack=post.get("tech_stack", "").replace("\n", ",").split(","), srs=post.get("srs", ""),
-                phases=phases or lc.KEYS, schedule=_schedule_from(post), lead=lead, members=members,
-                crunch=zip(post.getlist("crunch_feature"), post.getlist("crunch_due"), post.getlist("crunch_reason")))
-        except lc.LifecycleError as exc:
-            return again(str(exc))
-        messages.success(request, f"{product.name} created.")
-        return redirect("products:project_lifecycle", pk=product.pk)

@@ -132,7 +132,7 @@ def _tell(product, actor, title, body, mentioned=()):
     from apps.notifications import service
     from apps.notifications.models import Notification
 
-    url = reverse("products:project_lifecycle", kwargs={"pk": product.pk})
+    url = f"/products/{product.pk}/lifecycle/"
     named = {u.pk for u in mentioned}
     for user in mentioned:
         service.notify(user=user, company=product.company, kind=Notification.Kind.MENTION,
@@ -240,10 +240,10 @@ def set_team(product, lead, members, user):
     after_ids = {u.pk for u in after}
     for u in get_user_model().objects.filter(pk__in=before - after_ids):
         service.notify(user=u, company=product.company, kind=Notification.Kind.PROJECT,
-                       title=f"You were taken off the Pod for {product.name}", url=reverse("products:product_list"), actor=user)
+                       title=f"You were taken off the Pod for {product.name}", url="/products/", actor=user)
     for u in added:
         service.notify(user=u, company=product.company, kind=Notification.Kind.ASSIGNED,
-                       title=f"You joined the Pod for {product.name}", url=reverse("products:project_lifecycle", kwargs={"pk": product.pk}), actor=user)
+                       title=f"You joined the Pod for {product.name}", url=f"/products/{product.pk}/lifecycle/", actor=user)
 
 
 def _parse_date(value, label):

@@ -153,40 +153,7 @@ def card_for_view(request, pk):
     return card, others
 
 
-class CardsView(PlatformAdminRequiredMixin, View):
-    """Backed-up cards, by person (default) or all together."""
-
-    def get(self, request):
-        g = request.GET
-        q = (g.get("q") or "").strip()[:100]
-        ctx = {"f": g, "stats": _stats()}
-        by_user = not any(g.get(k) for k in FILTERS) and g.get("view") != "cards"
-        if by_user:
-            users = users_with_cards(q)
-            audit_users_view(request, q)
-            return render(request, "appauth/cards.html", {**ctx, "by_user": True, "page": _page(request, users)})
-
-        qs, owner, exhibition, q, sort = _cards(request)
-        audit_cards_view(request, owner, q)
-        owner_choices, exhibition_choices = choices()
-        nxt = lambda col: ("-" + col if sort == col else col) if col != "updated" else ("updated" if sort == "-updated" else "-updated")  # noqa: E731
-        keep = g.copy()
-        for k in ("page", "sort"):
-            keep.pop(k, None)
-        return render(request, "appauth/cards.html", {
-            **ctx, "owner": owner, "page": _page(request, qs), "chips": _chips(request, owner, exhibition), "sort": sort,
-            "next": {c: nxt(c) for c in ("updated", "name", "company", "owner")},
-            "owner_choices": owner_choices, "exhibition_choices": exhibition_choices, "qs": keep.urlencode(),
-            "export_qs": urlencode({k: v for k, v in g.items() if k in (*FILTERS, "q", "sort") and v}),
-        })
 
 
-class CardsExportView(PlatformAdminRequiredMixin, View):
-    def get(self, request):
-        return export_cards(request)
 
 
-class CardDetailView(PlatformAdminRequiredMixin, View):
-    def get(self, request, pk):
-        card, others = card_for_view(request, pk)
-        return render(request, "appauth/card_detail.html", {"c": card, "others": others})

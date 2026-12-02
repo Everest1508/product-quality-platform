@@ -58,50 +58,9 @@ class PlatformGateTest(Batch9Case):
         return (USERS, USERS + "export/", USERS + f"{self.customer.pk}/", CARDS, CARDS + "export/",
                 CARDS + f"{self.card.pk}/", QUALITY, QUALITY + "export/", EMAIL)
 
-    def test_the_owner_of_another_company_gets_nothing(self):
-        mine = self.rogue(self.viewer)
-        page = self.web_in(self.viewer, mine)
-        for url in (*self.PAGES, f"/app-users/{self.customer.pk}/", f"/app-users/cards/{self.card.pk}/"):
-            self.assertEqual(page.get(url).status_code, 403, url)
-        for action in ("revoke", "delete", "purge"):
-            self.assertEqual(page.post(f"/app-users/{self.customer.pk}/{action}/").status_code, 403)
-        self.assertEqual(page.post("/settings/email/", MAIL).status_code, 403)
-        self.api_in(self.viewer, mine)
-        for url in self.urls():
-            self.assertEqual(self.get(url).status_code, 403, url)
-        self.assertEqual(self.write(USERS + f"{self.customer.pk}/purge/").status_code, 403)
-        self.assertEqual(self.c.put(EMAIL, MAIL, format="json", HTTP_X_CSRFTOKEN=self.token()).status_code, 403)
-        self.assertEqual((AppUser.objects.get().status, MailflareConfig.objects.count(),
-                          AppCardAccessLog.objects.count()), ("active", 0, 0))
-        self.assertNotContains(page.get("/tickets/"), 'href="/app-users/"')
-        self.assertContains(self.web_in(self.ann, self.acme).get("/tickets/"), 'href="/app-users/"')
-        page = self.web_in(self.viewer, mine)
-        self.assertFalse(self.get(BASE + "session/").json()["platform_admin"])
 
-    def test_main_company_owners_and_admins_get_in_others_do_not(self):
-        for user, expected in ((self.ann, 200), (self.admin, 200), (self.dev, 403), (self.viewer, 403)):
-            page = self.web_in(user, self.acme)
-            self.api_in(user, self.acme)
-            for url in self.PAGES:
-                self.assertEqual(page.get(url).status_code, expected, (user, url))
-            for url in self.urls():
-                self.assertEqual(self.get(url).status_code, expected, (user, url))
-            self.assertEqual(self.get(BASE + "session/").json()["platform_admin"], expected == 200)
 
-    def test_without_the_setting(self):
-        with override_settings(PLATFORM_COMPANY_ID=""):
-            # Two or more companies: nobody but a superuser.
-            self.assertEqual(self.web_in(self.ann, self.acme).get("/app-users/").status_code, 403)
-            root = get_user_model().objects.create_superuser("root", "r@x.com", "pass12345!")
-            Membership.objects.create(user=root, company=self.acme, role="viewer")
-            self.assertEqual(self.web_in(root, self.acme).get("/app-users/").status_code, 200)
-            Company.objects.exclude(pk=self.acme.pk).delete()
-            self.assertEqual(self.web_in(self.ann, self.acme).get("/app-users/").status_code, 200)
-            self.assertEqual(self.web_in(self.dev, self.acme).get("/app-users/").status_code, 403)
 
-    def test_a_setting_that_matches_no_company_lets_nobody_in(self):
-        with override_settings(PLATFORM_COMPANY_ID="acme"):
-            self.assertEqual(self.web_in(self.ann, self.acme).get("/app-users/").status_code, 403)
 
     def test_signed_out_and_csrf(self):
         self.c.logout()

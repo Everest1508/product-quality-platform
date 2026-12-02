@@ -47,3 +47,15 @@ def sort_errors(request, qs):
     else:
         order = ("-" if descending else "") + SORT_FIELDS[name]
     return qs.order_by(order, "-id")  # the newest id breaks ties, so rows never jump between pages
+
+
+def linked_tickets(request, error_group):
+    """Tickets raised from this error, limited to ones the person may open."""
+    from apps.products.access import accessible_tickets
+
+    return list(
+        accessible_tickets(request.user, request.company)
+        .filter(linked_error_group=error_group)
+        .select_related("product")
+        .order_by("-created_at")
+    )

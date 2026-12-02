@@ -34,34 +34,34 @@ def _pages(request):
     is_admin = request.company_role in ("owner", "admin")
     approver = is_admin or is_approver(request.user, request.company)
     rows = [
-        ("Home", reverse("dashboards:index"), "dashboard overview", False),
-        ("Projects", reverse("products:project_board"), "apps products", False),
-        ("All tickets", reverse("tickets:ticket_board"), "kanban board issues bugs", False),
-        ("All errors", reverse("errors:error_list"), "exceptions crashes", False),
-        ("Reports", reverse("reports:hub"), "report library export excel analytics", True),
-        ("Activity summary", reverse("dashboards:reports"), "summary analytics", False),
-        ("Automation rules", reverse("automation:rule_list"), "auto ticket", False),
-        ("CS Hub", reverse("feedback:cs_hub"), "customer support feedback", False),
-        ("Surveys", reverse("feedback:survey_list"), "feedback forms", False),
-        ("My attendance", reverse("attendance:my_attendance"), "check in out punch clock", False),
-        ("My leave", reverse("leave:my_leave"), "time off vacation holiday", False),
-        ("Leave calendar", reverse("leave:calendar"), "who is off team holidays", False),
-        ("DSR sheet", reverse("dsr:dsr_sheet"), "daily status report timesheet", False),
-        ("My payslips", reverse("payroll:my_payslips"), "salary pay", False),
-        ("My profile", reverse("accounts:profile"), "account password", False),
-        ("Notifications", reverse("notifications:list"), "bell alerts", False),
-        ("Team attendance", reverse("attendance:team_attendance"), "who is in clock", True),
-        ("Timesheet", reverse("attendance:timesheet"), "monthly hours", True),
-        ("Payroll runs", reverse("payroll:run_list"), "salary cycle", True),
-        ("Payroll setup", reverse("payroll:profiles"), "salaries rates", True),
-        ("Leave policies", reverse("leave:policies"), "types caps", True),
-        ("Team", reverse("accounts:team_list"), "members invite roles", True),
-        ("Audit log", reverse("dashboards:audit_log"), "activity history", True),
-        ("Expenses", reverse("expenses:expense_list"), "spend money paid tea milk server subscription trip", True),
-        ("Attendance corrections", reverse("attendance:corrections"), "fix punch requests", True),
+        ("Home", "/dashboards/", "dashboard overview", False),
+        ("Projects", "/products/projects/", "apps products", False),
+        ("All tickets", "/tickets/", "kanban board issues bugs", False),
+        ("All errors", "/errors/", "exceptions crashes", False),
+        ("Reports", "/reports/", "report library export excel analytics", True),
+        ("Activity summary", "/dashboards/reports/", "summary analytics", False),
+        ("Automation rules", "/automation/", "auto ticket", False),
+        ("CS Hub", "/feedback/cs-hub/", "customer support feedback", False),
+        ("Surveys", "/feedback/", "feedback forms", False),
+        ("My attendance", "/attendance/", "check in out punch clock", False),
+        ("My leave", "/leave/", "time off vacation holiday", False),
+        ("Leave calendar", "/leave/calendar/", "who is off team holidays", False),
+        ("DSR sheet", "/dsr/", "daily status report timesheet", False),
+        ("My payslips", "/payroll/me/", "salary pay", False),
+        ("My profile", "/profile/", "account password", False),
+        ("Notifications", "/notifications/", "bell alerts", False),
+        ("Team attendance", "/attendance/team/", "who is in clock", True),
+        ("Timesheet", "/attendance/timesheet/", "monthly hours", True),
+        ("Payroll runs", "/payroll/", "salary cycle", True),
+        ("Payroll setup", "/payroll/profiles/", "salaries rates", True),
+        ("Leave policies", "/leave/policies/", "types caps", True),
+        ("Team", "/team/", "members invite roles", True),
+        ("Audit log", "/dashboards/audit/", "activity history", True),
+        ("Expenses", "/expenses/", "spend money paid tea milk server subscription trip", True),
+        ("Attendance corrections", "/attendance/corrections/", "fix punch requests", True),
     ]
     if approver:
-        rows.append(("Leave approvals", reverse("leave:approvals"), "requests approve reject", False))
+        rows.append(("Leave approvals", "/leave/approvals/", "requests approve reject", False))
     return [r for r in rows if is_admin or not r[3]]
 
 
@@ -157,7 +157,7 @@ def search(request, query):
             "subtitle": " · ".join(x for x in (t.product.name if t.product else "", t.get_status_display()) if x),
             "snippet": why,
             "id": t.pk,
-            "url": reverse("tickets:ticket_detail", args=[t.pk]),
+            "url": f"/tickets/{t.pk}/",
         })
 
     error_qs = accessible_error_groups(user, company)
@@ -183,7 +183,7 @@ def search(request, query):
                 "subtitle": f"{e.product.name} · {e.get_status_display()} · {e.occurrence_count} times",
                 "snippet": why,
                 "id": e.pk,
-                "url": reverse("errors:error_detail", args=[e.pk]),
+                "url": f"/errors/{e.pk}/",
             })
 
     products = accessible_products(user, company).filter(Q(name__icontains=query) | Q(description__icontains=query) | Q(key__iexact=query)).order_by("name")[: LIMITS["products"]]
@@ -193,7 +193,7 @@ def search(request, query):
             "subtitle": "Product",
             "snippet": snippet(p.description, query) if query.lower() not in p.name.lower() else "",
             "id": p.pk,
-            "url": reverse("products:product_board", args=[p.pk]),
+            "url": f"/products/{p.pk}/tickets/",
         }
         for p in products
     ]
@@ -210,7 +210,7 @@ def search(request, query):
         {
             "title": (f.comment or "Feedback").strip()[:110],
             "subtitle": f"{f.product.name} · Feedback",
-            "url": reverse("feedback:cs_hub"),
+            "url": "/feedback/cs-hub/",
             "id": f.pk,
         }
         for f in Feedback.objects.filter(company=company, product__in=scope, comment__icontains=query)
@@ -218,12 +218,12 @@ def search(request, query):
         .order_by("-pk")[: LIMITS["feedback"]]
     ]
     survey_items = [
-        {"id": sv.pk, "title": sv.name, "subtitle": "Survey", "url": reverse("feedback:survey_detail", args=[sv.pk])}
+        {"id": sv.pk, "title": sv.name, "subtitle": "Survey", "url": f"/feedback/{sv.pk}/"}
         for sv in Survey.objects.filter(company=company, product__in=scope)
         .filter(Q(name__icontains=query) | Q(description__icontains=query))[: LIMITS["surveys"]]
     ]
     rule_items = [
-        {"id": r.pk, "title": r.name, "subtitle": "Automation rule", "url": reverse("automation:rule_edit", args=[r.pk])}
+        {"id": r.pk, "title": r.name, "subtitle": "Automation rule", "url": f"/automation/{r.pk}/edit/"}
         for r in AutoTicketRule.objects.filter(company=company, product__in=scope, name__icontains=query)[: LIMITS["rules"]]
     ]
     # Your own work log and leave: nobody else's, whatever their role.
@@ -232,7 +232,7 @@ def search(request, query):
             "id": e.pk,
             "title": e.task_name[:110],
             "subtitle": f"DSR · {e.date:%b %d}",
-            "url": reverse("dsr:dsr_sheet"),
+            "url": "/dsr/",
         }
         for e in DSREntry.objects.filter(company=company, user=user)
         .filter(Q(task_name__icontains=query) | Q(notes__icontains=query))
@@ -243,7 +243,7 @@ def search(request, query):
             "id": r.pk,
             "title": f"{r.start_date:%b %d} – {r.end_date:%b %d} · {r.get_status_display()}",
             "subtitle": "My leave",
-            "url": reverse("leave:my_leave"),
+            "url": "/leave/",
         }
         for r in LeaveRequest.objects.filter(company=company, user=user, reason__icontains=query).order_by("-start_date")[
             : LIMITS["leave"]
@@ -259,7 +259,7 @@ def search(request, query):
                 "id": r.pk,
                 "title": f"{r.user.get_full_name() or r.user.username} · {r.start_date:%b %d} – {r.end_date:%b %d}",
                 "subtitle": f"Leave · {r.get_status_display()} · {r.reason[:60]}",
-                "url": reverse("leave:approvals"),
+                "url": "/leave/approvals/",
             }
             for r in LeaveRequest.objects.filter(company=company)
             .filter(Q(reason__icontains=query) | Q(user__username__icontains=query) | Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query))
@@ -280,7 +280,7 @@ def search(request, query):
                 "title": snippet(entry.body, query, 110) or entry.body[:110],
                 "subtitle": f"{entry.product.name} · {entry.get_kind_display()} · {entry.created_at:%b %d}",
                 "id": entry.product_id,
-                "url": reverse("products:project_lifecycle", args=[entry.product_id]),
+                "url": f"/products/{entry.product_id}/lifecycle/",
             })
 
     notification_items = []
@@ -288,7 +288,7 @@ def search(request, query):
         from apps.notifications.models import Notification
 
         notification_items = [
-            {"id": n.pk, "title": n.title[:110], "subtitle": f"Notification · {n.created_at:%b %d}", "url": n.url or reverse("notifications:list")}
+            {"id": n.pk, "title": n.title[:110], "subtitle": f"Notification · {n.created_at:%b %d}", "url": n.url or "/notifications/"}
             for n in Notification.objects.filter(user=user, company=company)
             .filter(Q(title__icontains=query) | Q(body__icontains=query))
             .order_by("-created_at")[: LIMITS["notifications"]]
@@ -313,7 +313,7 @@ def search(request, query):
                 "title": f"{e.category_label} · {format_paise(e.amount_paise)}",
                 "subtitle": f"Expense · {e.paid_by.get_full_name() or e.paid_by.username} paid · {e.date:%b %d}",
                 "id": e.pk,
-                "url": reverse("expenses:expense_edit", args=[e.pk]),
+                "url": f"/expenses/{e.pk}/",
             })
         for c in (
             AttendanceCorrection.objects.filter(company=company)
@@ -325,7 +325,7 @@ def search(request, query):
                 "title": f"{c.user.get_full_name() or c.user.username} · {c.date:%b %d}",
                 "subtitle": f"Correction · {c.get_status_display()} · {c.reason[:60]}",
                 "id": c.pk,
-                "url": reverse("attendance:corrections"),
+                "url": "/attendance/corrections/",
             })
 
     people_items = []
@@ -342,7 +342,7 @@ def search(request, query):
                 "title": u.get_full_name() or u.username,
                 "subtitle": f"@{u.username} · attendance",
                 "id": u.pk,
-                "url": f"{reverse('attendance:my_attendance')}?user_id={u.pk}",
+                "url": f"{"/attendance/"}?user_id={u.pk}",
             }
             for u in people
         ]

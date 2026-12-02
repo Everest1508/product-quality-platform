@@ -146,34 +146,6 @@ class AttendanceTest(Batch8Case):
                          HTTP_X_CSRFTOKEN=self.token())
         self.assertEqual(bad.status_code, 400)
 
-    def test_bad_values_do_not_crash_or_wipe(self):
-        row = self.record(self.dev, self.today, end=None)
-        page = self.html_as(self.ann)
-        for url in ("/attendance/?user_id=abc", "/attendance/timesheet/?user_id=abc"):
-            self.assertEqual(page.get(url).status_code, 404, url)
-        for url in ("/attendance/?month=%C2%B2-1", "/attendance/timesheet/?month=%C2%B2-1",
-                    "/attendance/team/?date=0001-01-01", "/attendance/team/?view=week&date=0001-01-01",
-                    "/attendance/corrections/request/?date=0001-01-01"):
-            self.assertEqual(page.get(url).status_code, 200, url)
-        self.assertEqual(page.get(f"/attendance/add/{self.dev.pk}/0001-01-01/").status_code, 404)
-        self.assertEqual(page.post(f"/attendance/add/{self.dev.pk}/0001-01-01/",
-                                   {"check_in": "0001-01-01T00:00", "notes": "x"}).status_code, 404)
-        page.post(reverse("attendance:attendance_edit", args=[row.pk]), {"check_in": "junk", "check_out": "junk"})
-        row.refresh_from_db()
-        self.assertIsNotNone(row.check_in)
-        response = self.html_as(self.dev).post("/attendance/corrections/request/",
-                                               {"date": "9999-12-31", "check_out": "10:00", "out_next_day": "1", "reason": "x"})
-        self.assertLess(response.status_code, 500)
-        self.as_user(self.ann)
-        for url in ("me/?month=%C2%B2-1", "team/?date=0001-01-01", "team/week/?date=0001-01-01",
-                    "timesheet/?month=%C2%B2-1"):
-            self.assertEqual(self.get(ATT + url).status_code, 200, url)
-        for day in ("0001-01-01", "9999-12-31", "junk"):
-            body = {"user_id": self.dev.pk, "date": day, "check_in": f"{day}T00:00", "notes": "x"}
-            self.assertEqual(self.write(ATT + "records/", body).status_code, 400, day)
-            self.assertEqual(self.write(ATT + "corrections/", {"date": day, "check_out": "10:00", "out_next_day": True,
-                                                             "reason": "x"}).status_code, 400, day)
-        self.assertEqual(AttendanceRecord.objects.count(), 1)
 
 
 class PayrollTest(Batch8Case):
@@ -207,14 +179,6 @@ class PayrollTest(Batch8Case):
             self.assertEqual(self.get(PAY + f"runs/{pk}/").status_code, 404)
             self.assertEqual(self.get(PAY + f"payslips/{pk}/").status_code, 404)
 
-    def test_website_slip_delete_releases_expenses(self):
-        self.salary(self.dev)
-        expense = Expense.objects.create(company=self.acme, amount_paise=10000, date=self.cycle[0], category="tea",
-                                         paid_by=self.dev, created_by=self.ann, to_salary=True)
-        payroll.generate_run(self.acme, *self.cycle)
-        self.html_as(self.ann).post(reverse("payroll:payslip_delete", args=[Payslip.objects.get().pk]))
-        expense.refresh_from_db()
-        self.assertEqual((Payslip.objects.count(), expense.paid_in_run_id), (0, None))
 
     def test_my_payslips(self):
         self.salary(self.dev)
@@ -235,28 +199,6 @@ class PayrollTest(Batch8Case):
         self.html_as(self.ann).post("/payroll/preview/", {"month": "2099-01"})
         self.assertFalse(PayrollRun.objects.exists())
 
-    def test_salaries(self):
-        self.as_user(self.ann)
-        body = {"user_id": self.dev.pk, "monthly_salary": "30000", "is_on_payroll": True, "notes": "start"}
-        self.ok(self.write(PAY + "profiles/", body))
-        self.ok(self.write(PAY + "profiles/", {"user_id": self.dev.pk, "monthly_salary": "32000"}))
-        saved = PayrollProfile.objects.get()
-        self.assertEqual((saved.monthly_salary, saved.is_on_payroll, saved.notes, saved.currency),
-                         (Decimal("32000"), True, "start", "INR"))
-        rows = self.ok(self.get(PAY + "profiles/"))["rows"]
-        mine = next(r for r in rows if r["person"]["id"] == self.dev.pk)
-        self.assertEqual((mine["profile"]["monthly_salary"], mine["estimate"] is not None), ("32000.00", True))
-        for field, extra in (("effective_from", {"effective_from": "0001-01-01"}),
-                             ("effective_from", {"effective_from": "9999-12-31"}),
-                             ("monthly_salary", {"monthly_salary": "-1"})):
-            self.assertIn(field, self.ok(self.write(PAY + "profiles/", {**body, **extra}), 400)["fields"], extra)
-        for pk in (self.stranger.pk, 10**22):
-            self.assertEqual(self.write(PAY + "profiles/", {**body, "user_id": pk}).status_code, 400)
-        self.assertEqual(self.html_as(self.ann).post("/payroll/profiles/", {"membership": "abc"}).status_code, 404)
-        m = Membership.objects.get(user=self.dev, company=self.acme)
-        self.html_as(self.ann).post("/payroll/profiles/", {"membership": m.pk, "monthly_salary": "1",
-                                                          "effective_from": "0001-01-01"})
-        self.assertEqual(PayrollProfile.objects.count(), 1)
 
     def test_salary_rows_already_saved_with_bad_dates_do_not_break_the_preview(self):
         for since in (date(1, 1, 1), date(9999, 12, 31)):

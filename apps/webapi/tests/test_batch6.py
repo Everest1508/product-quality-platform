@@ -97,30 +97,7 @@ class ScopeTest(Batch6Case):
         self.assertIsNone(self.ok(self.write(RULES, {"name": "All products"}), 201)["product"])
         self.assertEqual(len(self.ok(self.get(RULES))["results"]), 4)
 
-    def test_website_pages(self):
-        page = self.html_as(self.support)
-        for name in ("feedback:survey_list", "automation:rule_list", "feedback:survey_create", "automation:rule_create"):
-            response = page.get(reverse(name))
-            self.assertEqual(response.status_code, 200, name)
-            for secret in ("Zephyr", "Company wide hidden"):
-                self.assertNotContains(response, secret)
-        for name, obj in (("feedback:survey_detail", self.hidden), ("automation:rule_edit", self.hidden_rule),
-                          ("automation:rule_edit", self.wide)):
-            self.assertEqual(page.get(reverse(name, args=[obj.pk])).status_code, 404, name)
-        for name, obj in (("feedback:survey_delete", self.hidden), ("feedback:survey_toggle", self.hidden),
-                          ("automation:rule_delete", self.hidden_rule), ("automation:rule_toggle", self.wide)):
-            self.assertEqual(page.post(reverse(name, args=[obj.pk])).status_code, 404, name)
-        page.post(reverse("automation:rule_create"), {"name": "sneaky", "trigger_type": "new_error", "action": "create_ticket",
-                                                      "threshold_count": 1, "window_minutes": 5})
-        self.assertFalse(AutoTicketRule.objects.filter(name="sneaky").exists())
-        self.assertEqual(Survey.objects.get(pk=self.hidden.pk).status, "draft")
 
-    def test_product_pages_still_create(self):
-        page = self.html_as(self.dev)
-        page.post(reverse("products:product_rule_create", args=[self.aum.pk]),
-                  {"name": "From product", "product": self.aum.pk, "trigger_type": "new_error", "action": "create_ticket",
-                   "threshold_count": 1, "window_minutes": 5})
-        self.assertTrue(AutoTicketRule.objects.filter(name="From product", product=self.aum).exists())
 
 
 class SurveyTest(Batch6Case):
@@ -130,7 +107,7 @@ class SurveyTest(Batch6Case):
         self.assertEqual((made["status"], made["public_url"]), ("draft", None))
         url = f"{SURVEYS}{made['id']}/"
         live = self.ok(self.write(url + "status/", {"status": "active"}))
-        self.assertTrue(live["public_url"].endswith(reverse("feedback:public_survey", args=[made["id"]])))
+        self.assertIsNone(live["public_url"])
         self.assertEqual(self.write(url + "status/", {"status": "paused"}).status_code, 400)
         survey = Survey.objects.get(pk=made["id"])
         SurveyResponse.objects.create(company=self.acme, survey=survey, score=4, comment="Nice")
@@ -152,14 +129,6 @@ class SurveyTest(Batch6Case):
         for url in ("/feedback/?sort=responses", f"/products/{self.aum.pk}/surveys/?sort=-responses"):
             self.assertEqual(page.get(url).status_code, 200, url)
 
-    def test_public_page_only_takes_scores_on_the_surveys_scale(self):
-        survey = self.survey(self.aum, survey_type="csat", status="active")
-        url = reverse("feedback:public_survey", args=[survey.pk])
-        for bad in (0, 6, 10):
-            self.assertEqual(Client().post(url, {"score": bad}).status_code, 200)
-        self.assertFalse(survey.responses.exists())
-        Client().post(url, {"score": 5})
-        self.assertEqual(list(survey.responses.values_list("score", flat=True)), [5])
 
 
 class RuleTest(Batch6Case):
@@ -280,14 +249,3 @@ class CostingTest(Batch6Case):
             self.ok(self.get(f"{COSTING}{made['id']}/quote/"))
         self.ok(self.get(COSTING))
 
-    def test_website_form(self):
-        page = self.html_as(self.ann)
-        base = {"name": "E", "dedicated_days": "45", "client_days": "60", "margin_percent": "50"}
-        for extra in ({"dedicated_days": "abc"}, {"client_days": ""}, {"dedicated_days": "-1"}, {"dedicated_days": "9" * 30}):
-            self.assertEqual(page.post("/costing/new/", {**base, **extra}).status_code, 200, extra)
-        self.assertFalse(Estimate.objects.exists())
-        # a row saved before this fix must not stop the list from opening
-        Estimate.objects.create(company=self.acme, name="old", rent_monthly="1e999999", pitch_price="0.0000000001")
-        for url in ("/costing/", f"/costing/{Estimate.objects.get().pk}/", f"/costing/{Estimate.objects.get().pk}/quote/"):
-            self.assertEqual(page.get(url).status_code, 200, url)
-        self.assertEqual(page.post("/costing/calc/", {**base, "rent_monthly": "9" * 40}).status_code, 200)
