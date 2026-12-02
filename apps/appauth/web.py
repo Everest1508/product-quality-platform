@@ -74,16 +74,6 @@ def _stats():
     }
 
 
-class UsersView(PlatformAdminRequiredMixin, View):
-    def get(self, request):
-        page = paginate(request, _filtered(request))
-        keep = request.GET.copy()
-        keep.pop("page", None)
-        return render(request, "appauth/users.html", {
-            "page": page, "stats": _stats(),
-            "next_created": "created" if request.GET.get("sort") == "-created" else "-created",
-            "next_login": "login" if request.GET.get("sort") == "-login" else "-login", "f": request.GET, "qs": keep.urlencode(),
-        })
 
 
 def _safe_cell(v):
@@ -104,34 +94,10 @@ def export_users(request):
     return resp
 
 
-class ExportView(PlatformAdminRequiredMixin, View):
-    def get(self, request):
-        return export_users(request)
 
 
-class UserDetailView(PlatformAdminRequiredMixin, View):
-    def get(self, request, pk):
-        user = get_object_or_404(AppUser, pk=pk)
-        sessions = user.refresh_tokens.filter(revoked_at__isnull=True, expires_at__gt=timezone.now()).order_by("-created_at")
-        return render(request, "appauth/user_detail.html", {
-            "u": user, "events": AppAuthEvent.objects.filter(user=user)[:25], "sessions": sessions,
-            "card_count": AppCard.objects.live().filter(user=user).count(),
-        })
 
 
-class UserActionView(PlatformAdminRequiredMixin, View):
-    def post(self, request, pk, action):
-        user = get_object_or_404(AppUser, pk=pk)
-        if action not in staff.ACTIONS:
-            return HttpResponse(status=404)
-        problem = staff.action_problem(user, action)
-        if problem:
-            messages.error(request, problem)
-            return redirect("appauth_web:detail", pk=pk)
-        messages.success(request, staff.act(user, action, request, request.POST.get("reason")))
-        if action in ("purge", "delete") or request.POST.get("next") == "list":
-            return redirect("appauth_web:users")
-        return redirect("appauth_web:detail", pk=pk)
 
 
 def mail_stats():
@@ -166,38 +132,3 @@ def email_state():
     return row, cfg, broken, mismatch
 
 
-class EmailSettingsView(PlatformAdminRequiredMixin, View):
-    """Where an admin enters the Mailflare key. The key is encrypted on the way in and never sent back."""
-
-    def _ctx(self, request, values=None):
-        row, cfg, broken, mismatch = email_state()
-        return {
-            "mail_stats": mail_stats(), "recent": MailLog.objects.all()[:25],
-            "row": row, "cfg": cfg, "broken": broken, "default_from": settings.DEFAULT_FROM_EMAIL,
-            "mismatch": mismatch,
-            "values": values or {"api_url": row.api_url if row else mailflare_backend.DEFAULT_URL,
-                                 "mailbox_id": row.mailbox_id if row else "", "from_address": row.from_address if row else ""},
-        }
-
-    def get(self, request):
-        return render(request, "appauth/email_settings.html", self._ctx(request))
-
-    def post(self, request):
-        action = request.POST.get("action", "save")
-        if action == "clear":
-            staff.clear_email(request.company, request.user)
-            messages.success(request, "Mailflare key removed.")
-            return redirect("email_settings")
-        if action == "test":
-            sent, message = staff.send_test(request.user)
-            (messages.success if sent else messages.error)(request, message)
-            return redirect("email_settings")
-        v = {k: (request.POST.get(k) or "").strip() for k in staff.EMAIL_FIELDS}
-        key = (request.POST.get("api_key") or "").strip()
-        problems = staff.email_problems(v, key)
-        if problems:
-            messages.error(request, ". ".join(problems.values()) + ".")
-            return render(request, "appauth/email_settings.html", self._ctx(request, v), status=400)
-        staff.save_email(request.company, request.user, v, key)
-        messages.success(request, "Mailflare settings saved. Send a test email to check them.")
-        return redirect("email_settings")

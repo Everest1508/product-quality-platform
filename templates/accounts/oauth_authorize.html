@@ -1,43 +1,48 @@
-{% extends "core/base.html" %}
-{% load icon_tags %}
-
-{% block title %}Sign In — PQ Platform{% endblock %}
-
-{% block content_full_only %}
-<div class="auth-card">
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Sign in to Server Operator</title>
+<style>
+:root{--bg:#f6f7f9;--ink:#0c1424;--muted:#546179;--line:#cdd4e0;--panel:#fff;--brand:#1d6fb8;--on-brand:#fff;--bad:#b8123a;--bad-soft:rgba(184,18,58,.1);--sans:"DM Sans","Avenir Next","Segoe UI",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#0a0f1a;--ink:#eef2f8;--muted:#9aa6bb;--line:#26324a;--panel:#111a2b;--brand:#4b9be0;--on-brand:#06101e;--bad:#ff7a90;--bad-soft:rgba(255,122,144,.14)}}
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans)}
+main{width:min(100%,400px);padding:28px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}
+h1{font-size:24px;line-height:1.15;letter-spacing:-.02em}
+p.lede{margin-top:8px;color:var(--muted);font-size:15px}
+.err{margin-top:18px;padding:10px 12px;border-radius:10px;background:var(--bad-soft);color:var(--bad);font-size:14px}
+form{margin-top:22px;display:grid;gap:16px}
+label{display:block;margin-bottom:6px;font-size:14px;font-weight:600}
+input[type=text],input[type=password],input:not([type]),input[type=email]{width:100%;height:46px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
+input:focus-visible,button:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+button{height:48px;border:0;border-radius:12px;background:var(--brand);color:var(--on-brand);font:inherit;font-weight:650;cursor:pointer}
+button:hover{filter:brightness(1.06)}
+</style>
+</head>
+<body>
+<main>
   <h1>Sign in to continue</h1>
-  <p>Serop wants to sign in as you.</p>
-
-  {% if form.non_field_errors %}
-  <div style="padding:10px;background:var(--red-bg);border:1px solid var(--red);border-radius:6px;margin-bottom:16px;">
-    {% for error in form.non_field_errors %}
-    <p class="text-sm" style="color:var(--red);">{{ error }}</p>
-    {% endfor %}
-  </div>
-  {% endif %}
-
+  <p class="lede">Server Operator wants to sign in as you.</p>
+  {% if form.non_field_errors %}<div class="err" role="alert">{% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}</div>{% endif %}
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="client_id" value="{{ client_id }}">
     <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
     <input type="hidden" name="state" value="{{ state }}">
-    <div class="form-group">
+    <div>
       <label for="{{ form.username.id_for_label }}">Username or email</label>
       {{ form.username }}
     </div>
-    <div class="form-group" x-data="{ show: false }">
+    <div>
       <label for="{{ form.password.id_for_label }}">Password</label>
-      <div class="pw-wrap">
-        {{ form.password }}
-        <button type="button" class="pw-toggle" @click="show = !show"
-                :aria-label="show ? 'Hide password' : 'Show password'"
-                :aria-pressed="show ? 'true' : 'false'">
-          <template x-if="!show">{% icon 'eye' %}</template>
-          <template x-if="show">{% icon 'eye-off' %}</template>
-        </button>
-      </div>
+      {{ form.password }}
     </div>
-    <button type="submit" class="btn btn-primary" style="width:100%;padding:10px;margin-top:8px;">Sign In</button>
+    <button type="submit">Sign in</button>
   </form>
-</div>
-{% endblock %}
+</main>
+</body>
+</html>

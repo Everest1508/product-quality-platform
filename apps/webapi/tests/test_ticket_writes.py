@@ -327,15 +327,4 @@ class HtmlEditPageTest(WriteCase):
             "title": "t", "ticket_type": "bug", "priority": "low", "status": "in_progress",
             "assignees": [u.pk for u in assignees]})
 
-    def test_people_from_other_companies_are_neither_offered_nor_accepted(self):
-        page = self.client.get(f"/tickets/{self.export.pk}/edit/")
-        offered = set(page.context["form"].fields["assignees"].queryset)
-        self.assertNotIn(self.stranger, offered)
-        self.submit(self.stranger)
-        self.assertNotIn(self.stranger, self.export.assignees.all())
 
-    def test_a_current_assignee_who_left_can_stay_and_new_ones_are_told(self):
-        Membership.objects.filter(user=self.dev).delete()
-        self.assertEqual(self.submit(self.dev, self.admin).status_code, 302)
-        self.assertEqual(set(self.export.assignees.all()), {self.dev, self.admin})
-        self.assertEqual(self.told(self.admin), ["assigned"])

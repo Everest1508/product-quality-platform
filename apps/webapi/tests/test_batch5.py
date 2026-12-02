@@ -242,13 +242,6 @@ class TodoTest(Batch5Case):
         todo.refresh_from_db()
         self.assertFalse(todo.done)
 
-    def test_the_html_page_ignores_impossible_hours(self):
-        todo = Todo.objects.create(user=self.dev, company=self.acme, text="t")
-        self.html_as(self.dev)
-        self.assertEqual(self.client.post(f"/dashboards/todos/{todo.pk}/toggle/", {"hours": "100000"}).status_code, 200)
-        self.assertEqual(self.client.get("/dashboards/todos/", HTTP_HX_REQUEST="true").status_code, 200)
-        todo.refresh_from_db()
-        self.assertEqual((todo.done, todo.hours_spent), (True, None))
 
     def test_todos_are_private_even_from_the_owner(self):
         theirs = Todo.objects.create(user=self.dev, company=self.acme, text="private")

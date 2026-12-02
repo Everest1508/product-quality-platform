@@ -47,16 +47,6 @@ class LeaveFollowsWeeklyOffTest(TestCase):
         with self.assertRaisesMessage(ValidationError, "weekend only"):
             self.charge(self.friday, self.friday + timedelta(days=1))  # Friday and Saturday
 
-    def test_the_apply_screen_preview_counts_the_same_days(self):
-        from django.urls import reverse
-
-        self.client.login(username="ann", password="x")
-        post = lambda: self.client.post(reverse("leave:split_preview"), {
-            "policy_id": self.policy.pk, "start_date": self.friday.isoformat(), "end_date": self.monday.isoformat(),
-        })
-        self.assertEqual(post().context["days"], 2)
-        self.set_off(6)
-        self.assertEqual(post().context["days"], 3)
 
     def test_the_team_calendar_shades_the_weekly_offs(self):
         shaded = lambda: {

@@ -117,14 +117,5 @@ def quality(g):
     return ctx
 
 
-class ScanQualityView(PlatformAdminRequiredMixin, View):
-    def get(self, request):
-        g = request.GET
-        keep = g.copy()
-        keep.pop("page", None)
-        return render(request, "appauth/scan_quality.html", {"f": g, **quality(g), "export_qs": keep.urlencode()})
 
 
-class ScanQualityExportView(PlatformAdminRequiredMixin, View):
-    def get(self, request):
-        return export_quality(request)

@@ -90,54 +90,6 @@ class PermissionTest(Batch5Case):
         self.assertNotEqual(r.status_code, 401, url)
         return r.status_code not in DENIED
 
-    def test_website_and_api_let_in_the_same_people(self):
-        p, a = f"/products/{self.aum.pk}/", f"{BASE}products/{self.aum.pk}/"
-        pairs = [
-            ("get", "/products/create/", "post", BASE + "products/"),
-            ("get", "/products/key-suggestion/", "get", BASE + "products/key-suggestion/"),
-            ("get", p, "get", a),
-            ("get", p + "edit/", "get", a + "settings/"),
-            ("post", p + "delete/", "delete", a),
-            ("post", p + "hosting/", "get", a + "hosting/"),
-            ("post", p + "access/add/", "get", a + "access/"),
-            ("post", p + "versions/add/", "post", a + "versions/"),
-            ("post", p + "milestones/add/", "post", a + "milestones/"),
-            ("post", p + "api-keys/create/", "post", a + "api-keys/"),
-            ("get", p + "api/", "get", a + "api-docs/"),
-            ("get", p + "lifecycle/", "get", a + "lifecycle/"),
-            ("post", "/products/projects/add/", "post", BASE + "projects/"),
-            ("get", f"/dashboards/product/{self.aum.pk}/", "get", f"{BASE}dashboards/product/{self.aum.pk}/"),
-            ("get", "/team/", "get", BASE + "team/"),
-            ("post", "/team/invite/", "post", BASE + "team/"),
-            ("get", "/dashboards/audit/", "get", BASE + "audit/"),
-            ("get", "/reports/", "get", BASE + "reports/"),
-            ("get", "/leads/", "get", BASE + "leads/"),
-            ("post", "/leads/rotate/", "post", BASE + "leads/rotate/"),
-            ("get", "/expenses/", "get", BASE + "expenses/"),
-            ("get", "/costing/", "get", BASE + "costing/"),
-            ("get", "/payroll/", "get", BASE + "payroll/runs/"),
-            ("get", "/payroll/holidays/", "get", BASE + "payroll/holidays/"),
-            ("get", "/payroll/profiles/", "get", BASE + "payroll/profiles/"),
-            ("get", "/attendance/team/", "get", BASE + "attendance/team/"),
-            ("get", "/attendance/timesheet/", "get", BASE + "attendance/timesheet/"),
-            ("post", "/attendance/weekly-off/", "put", BASE + "attendance/weekly-off/"),
-            ("get", "/leave/policies/", "get", BASE + "leave/policies/"),
-            ("get", "/leave/approvals/", "get", BASE + "leave/approvals/"),
-            ("get", "/servers/", "get", BASE + "servers/"),
-            ("get", "/app-users/", "get", BASE + "app-users/"),
-            ("get", "/settings/email/", "get", BASE + "settings/email/"),
-            ("get", "/automation/create/", "post", BASE + "automation/rules/"),
-            ("get", "/feedback/create/", "post", BASE + "feedback/"),
-        ]
-        different = []
-        for user in self.people():
-            self.as_user(user)
-            self.html_as(user)
-            for web_method, web, api_method, api in pairs:
-                website, new = self.allowed(web_method, web), self.allowed(api_method, api)
-                if website != new:
-                    different.append((user.username, web, f"website {website}", f"api {new}"))
-        self.assertEqual(different, [])
 
     def test_neither_saves_project_changes_from_outside_the_pod(self):
         """The website answers these with a message, not a 403, so compare what is saved."""
@@ -199,19 +151,6 @@ class PermissionTest(Batch5Case):
 class ShellDataTest(Batch5Case):
     """What the website draws around every page."""
 
-    def test_badges_match_the_sidebar_for_every_role(self):
-        AttendanceCorrection.objects.create(company=self.acme, user=self.support, date=timezone.localdate(), reason="x")
-        for user in (self.ann, self.dev, self.viewer, self.support):
-            self.as_user(user)
-            self.html_as(user)
-            page = self.client.get("/tickets/list/").context
-            got = self.get(BASE + "badges/")
-            for ours, theirs in (("open_tickets", "nav_open_tickets"), ("open_errors", "nav_open_errors"),
-                                 ("unread_notifications", "nav_unread_notifications"),
-                                 ("pending_corrections", "nav_pending_corrections"), ("new_leads", "nav_new_leads")):
-                self.assertEqual(got[ours], page.get(theirs, 0), (user.username, ours))
-        self.as_user(self.support)
-        self.assertEqual(self.get(BASE + "badges/")["pending_corrections"], 0)
 
     def test_unread_flag_and_mark_selected_only_what_you_can_open(self):
         self.as_user(self.dev)
@@ -227,23 +166,4 @@ class ShellDataTest(Batch5Case):
         for bad in ({"kind": "lead", "ids": [1]}, {"kind": "ticket", "ids": "1"}, {"kind": "ticket", "ids": list(range(501))}):
             self.assertEqual(self.post(BASE + "notifications/mark-read/", bad).status_code, 400, bad)
 
-    def test_website_mark_read_survives_a_huge_id(self):
-        self.html_as(self.dev)
-        r = self.client.post("/notifications/mark-read/", {"kind": "ticket", "ids[]": ["9" * 40, "abc"]})
-        self.assertEqual((r.status_code, r.json()["marked"]), (200, 0))
 
-    def test_sdk_guide_and_dsr_copy_text_match_the_website(self):
-        self.as_user(self.support)  # no products at all
-        guide = self.get(BASE + "profile/sdk-guide/")
-        self.assertTrue(guide["sdk_guide"] and guide["sdk_check"] and guide["base_url"].endswith("/"))
-        self.as_user(self.dev)
-        self.html_as(self.dev)
-        DSREntry.objects.create(company=self.acme, user=self.dev, date=timezone.localdate(), task_name="Wrote tests",
-                                hours_spent=2, product=self.aum, notes="two files")
-        sheet = self.get(BASE + "dsr/")["summary_text"]
-        self.assertIn("Wrote tests", sheet)
-        self.assertEqual(sheet, self.client.get("/dsr/day/").context["copy_summary_text"])
-        for query in ("?range=7d", "?range=today"):
-            self.assertEqual(self.get(BASE + "dsr/log/" + query)["summary_text"],
-                             self.client.get("/dsr/" + query).context["summary_text"], query)
-        self.assertEqual(self.get(BASE + "dsr/log/?q=nothing-like-this")["summary_text"], "No tasks recorded for this period.")

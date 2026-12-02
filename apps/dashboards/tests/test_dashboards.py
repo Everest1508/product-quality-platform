@@ -169,110 +169,17 @@ class UserDashboardServiceTest(TestCase):
         self.assertEqual(data["open_tickets"], 0)
 
 
-class DashboardViewTest(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.user = User.objects.create_user("alice", "alice@test.com", "pass1234")
-        self.company = Company.objects.create(name="Acme", slug="acme")
-        Membership.objects.create(user=self.user, company=self.company, role="owner")
-        self.client.login(username="alice", password="pass1234")
-
-    def test_dashboard_page(self):
-        response = self.client.get(reverse("dashboards:index"))
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.context["is_privileged"])
-
-    def test_dashboard_htmx(self):
-        response = self.client.get(
-            reverse("dashboards:index"),
-            HTTP_HX_REQUEST="true",
-        )
-        self.assertEqual(response.status_code, 200)
-
-    def test_dashboard_developer_scoped(self):
-        """A developer only sees tickets from products they are allocated to."""
-        dev = User.objects.create_user("dev", "dev@test.com", "pass1234")
-        Membership.objects.create(user=dev, company=self.company, role="developer")
-        product_a = Product.objects.create(name="App A", slug="app-a", company=self.company)
-        product_b = Product.objects.create(name="App B", slug="app-b", company=self.company)
-        ProductAccess.objects.create(product=product_a, user=dev, company=self.company)
-
-        for product, title in ((product_a, "Mine to see"), (product_b, "Not mine")):
-            ticket = Ticket.objects.create(
-                company=self.company, product=product, title=title,
-                status="open", created_by=dev,
-            )
-            ticket.assignees.add(dev)
-
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(reverse("dashboards:index"))
-        self.assertEqual(response.status_code, 200)
-        titles = [t.title for t in response.context["my_tickets"]]
-        self.assertEqual(titles, ["Mine to see"])
-        self.assertFalse(response.context["is_privileged"])
-        content = response.content.decode()
-        self.assertNotIn("Team Breakdown", content)
-        # Company-wide cards stay hidden from a non-privileged role.
-        self.assertNotIn("pd-card pd-company", content)
-
-    def test_dashboard_no_products_empty_state(self):
-        viewer = User.objects.create_user("viewer", "viewer@test.com", "pass1234")
-        Membership.objects.create(user=viewer, company=self.company, role="viewer")
-        self.client.login(username="viewer", password="pass1234")
-        response = self.client.get(reverse("dashboards:index"))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["my_tickets"], [])
-        self.assertIn("No open tickets assigned to you", response.content.decode())
 
 
-class ProductDashboardViewTest(TestCase):
-    def setUp(self):
-        self.client = Client()
-        self.user = User.objects.create_user("alice", "alice@test.com", "pass1234")
-        self.company = Company.objects.create(name="Acme", slug="acme")
-        Membership.objects.create(user=self.user, company=self.company, role="owner")
-        self.product = Product.objects.create(name="App", slug="app", company=self.company)
-        self.client.login(username="alice", password="pass1234")
 
-    def test_product_dashboard_page(self):
-        response = self.client.get(
-            reverse("dashboards:product_dashboard", kwargs={"product_pk": self.product.pk})
-        )
-        self.assertEqual(response.status_code, 200)
 
-    def test_product_dashboard_htmx(self):
-        response = self.client.get(
-            reverse("dashboards:product_dashboard", kwargs={"product_pk": self.product.pk}),
-            HTTP_HX_REQUEST="true",
-        )
-        self.assertEqual(response.status_code, 200)
 
-    def test_cannot_view_other_company_product(self):
-        company2 = Company.objects.create(name="Beta", slug="beta")
-        other_product = Product.objects.create(name="Other", slug="other", company=company2)
-        response = self.client.get(
-            reverse("dashboards:product_dashboard", kwargs={"product_pk": other_product.pk})
-        )
-        self.assertEqual(response.status_code, 404)
 
-    def test_cannot_view_product_without_access(self):
-        dev = User.objects.create_user("dev", "dev@test.com", "pass1234")
-        Membership.objects.create(user=dev, company=self.company, role="developer")
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(
-            reverse("dashboards:product_dashboard", kwargs={"product_pk": self.product.pk})
-        )
-        self.assertEqual(response.status_code, 404)
 
-    def test_can_view_allocated_product(self):
-        dev = User.objects.create_user("dev", "dev@test.com", "pass1234")
-        Membership.objects.create(user=dev, company=self.company, role="developer")
-        ProductAccess.objects.create(product=self.product, user=dev, company=self.company)
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(
-            reverse("dashboards:product_dashboard", kwargs={"product_pk": self.product.pk})
-        )
-        self.assertEqual(response.status_code, 200)
+
+
+
+
 
 
 class PersonalDashboardTest(TestCase):
@@ -296,142 +203,15 @@ class PersonalDashboardTest(TestCase):
         # test_both_dashboard_paths_work).
         return self.client.get(path)
 
-    def test_both_dashboard_paths_work(self):
-        """LOGIN_REDIRECT_URL used to point at '/dashboard/', which matched no
-        route, so every login landed on a 404. The singular path now redirects
-        to the real one; both must end on a working page."""
-        self.assertEqual(self.get("/dashboards/").status_code, 200)
-        alias = self.get("/dashboard/")
-        self.assertEqual(alias.status_code, 302)
-        self.assertEqual(alias.url, reverse("dashboards:index"))
-        self.assertEqual(self.get(alias.url).status_code, 200)
 
     def test_login_redirect_url_is_a_url_name(self):
         self.assertEqual(settings.LOGIN_REDIRECT_URL, "dashboards:index")
 
-    def test_login_lands_on_a_working_dashboard(self):
-        """The exact failure the old setting caused: a 302 to a dead path."""
-        self.client.logout()
-        response = self.client.post(
-            reverse("accounts:login"), {"username": "dev", "password": "pass1234"}
-        )
-        self.assertEqual(response.status_code, 302)
-        landed = self.client.get(response.url, follow=True)
-        self.assertEqual(landed.status_code, 200)
-        self.assertEqual(landed.redirect_chain[-1][0], reverse("dashboards:index"))
 
-    def test_personal_cards_are_shown_to_a_developer(self):
-        response = self.get()
-        self.assertEqual(response.status_code, 200)
-        from apps.core import assets
 
-        text = response.content.decode() + self.client.get(assets.css_url()).content.decode()
-        for marker in ("hm-today", "hm-work", "hm-tiles", "hm-kpis"):
-            self.assertIn(marker, text)
 
-    def test_company_cards_are_admin_only(self):
-        self.assertNotContains(self.get(), 'class="hm-attn"')
 
-        self.client.login(username="boss", password="pass1234")
-        response = self.get()
-        self.assertContains(response, 'class="hm-attn"')
 
-    def test_leave_approvals_only_for_privileged_roles(self):
-        from apps.leave.models import LeavePolicy, LeaveRequest
-        from datetime import date
-
-        policy = LeavePolicy.objects.create(
-            company=self.company, name="Casual", max_days_per_year=12
-        )
-        LeaveRequest.objects.create(
-            company=self.company,
-            user=self.dev,
-            policy=policy,
-            start_date=date(2026, 11, 2),
-            end_date=date(2026, 11, 3),
-            days=2,
-            status="pending",
-        )
-        self.assertNotContains(self.get(), "to approve")
-
-        self.client.login(username="boss", password="pass1234")
-        self.assertContains(self.get(), "to approve")
-
-    def test_attendance_reflects_only_my_own_punches(self):
-        from datetime import date, datetime, time, timedelta
-        from django.utils import timezone as tz
-        from apps.attendance import service as attendance_service
-        from apps.attendance.models import AttendanceRecord
-
-        today = tz.localdate()
-        at = tz.make_aware(datetime.combine(today, time(9, 0)))
-        AttendanceRecord.objects.create(
-            company=self.company, user=self.dev, date=today, check_in=at
-        )
-        # A colleague working a full day today must not move my numbers.
-        other = User.objects.create_user("mate", "mate@test.com", "pass1234")
-        Membership.objects.create(user=other, company=self.company, role="developer")
-        # Longer than the one-day cap an unclosed day is held to, so the
-        # comparison below holds whatever hour the suite runs at. At exactly 8h
-        # it failed every afternoon, once the open day had reached its cap.
-        colleague_minutes = 12 * 60
-        colleague_out = at + timedelta(minutes=colleague_minutes)
-        AttendanceRecord.objects.create(
-            company=self.company, user=other, date=today,
-            check_in=at, check_out=colleague_out,
-        )
-
-        response = self.get()
-        self.assertEqual(response.context["attendance"]["present_days"], 1)
-
-        # An unclosed day is counted from check-in and capped at one working day,
-        # so it is no longer 0 -- see `attendance.service.effective_span_for`.
-        # It is deliberately not compared against a literal: that number depends
-        # on the hour the suite happens to run, which is how a test ends up
-        # passing for a reason nobody chose.
-        record = AttendanceRecord.objects.get(
-            company=self.company, user=self.dev, date=today
-        )
-        expected = attendance_service.effective_span_for(
-            record, attendance_service.shift_for(self.company)
-        )
-        self.assertEqual(
-            response.context["attendance"]["worked_minutes"], expected
-        )
-        # The isolation this test exists for: the colleague's full day is absent,
-        # so the total is nowhere near their hours plus mine.
-        self.assertLess(expected, colleague_minutes)
-        self.assertContains(response, "Punch out")
-
-    def test_my_month_total_counts_a_day_i_forgot_to_check_out_of(self):
-        """The whole reason an unclosed day is worth anything.
-
-        Scoring it 0 is not neutral: it silently costs the employee the day
-        until an admin notices, which is the case nobody notices.
-        """
-        from datetime import date, datetime, time, timedelta
-        from django.utils import timezone as tz
-        from apps.attendance.models import AttendanceRecord
-        from apps.attendance.service import net_minutes_for, shift_for
-
-        today = tz.localdate()
-        record_date = today if today.day == 1 else today - timedelta(days=1)
-        start = tz.make_aware(
-            datetime.combine(record_date, time(10, 0))
-        )
-        record = AttendanceRecord.objects.create(
-            company=self.company, user=self.dev,
-            date=record_date, check_in=start,
-        )
-        record.check_in = tz.now() - timedelta(minutes=300)
-        record.save()
-
-        response = self.get()
-        self.assertEqual(
-            response.context["attendance"]["worked_minutes"],
-            net_minutes_for(record, shift_for(self.company)),
-        )
-        self.assertGreater(response.context["attendance"]["worked_minutes"], 0)
 
     def test_home_has_no_pay_widget_and_never_shows_a_salary(self):
         from datetime import date
@@ -507,80 +287,12 @@ class PersonalDashboardTest(TestCase):
             "Theirs", [e.task_name for e in data["dsr"]["dsr_recent"]]
         )
 
-    def test_the_today_card_shows_how_much_of_the_day_is_in_the_dsr(self):
-        response = self.get()
-        self.assertContains(response, "in your DSR")
-        self.assertEqual(response.context["dsr_today"]["percent"], 0)
-
-    def test_htmx_request_returns_the_partial(self):
-        response = self.get(reverse("dashboards:index"))
-        response = self.client.get(
-            reverse("dashboards:index"), HTTP_HX_REQUEST="true"
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertNotIn("<html", response.content.decode())
-
-    def test_anonymous_is_redirected_to_login(self):
-        self.client.logout()
-        response = self.get()
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/login/", response.url)
 
 
-class UnreadableDecimalTakesDownTheDashboardTest(TestCase):
-    """The production 500 behind `InvalidOperation at /dashboards/`.
 
-    A single DecimalField cell that SQLite's converter cannot read fails while
-    the cursor is being built, so the page dies before any of DashboardView's own
-    logic runs -- there is no query the view can be rewritten to avoid. The audit
-    command is the repair path, so that is what this pins.
-    """
 
-    def setUp(self):
-        from decimal import Decimal
 
-        from django.db import connection
 
-        from apps.payroll.models import PayrollProfile
-
-        self.decimal = Decimal
-        self.connection = connection
-        self.client = Client()
-        self.user = User.objects.create_user("alice", "alice@test.com", "pass1234")
-        self.company = Company.objects.create(name="Acme", slug="acme")
-        Membership.objects.create(user=self.user, company=self.company, role="owner")
-        self.client.login(username="alice", password="pass1234")
-        self.profile = PayrollProfile.objects.create(
-            company=self.company,
-            user=self.user,
-            monthly_salary=self.decimal("50000.00"),
-            is_on_payroll=True,
-        )
-
-    def test_the_home_page_raises_on_one_unreadable_salary(self):
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE payroll_payrollprofile SET monthly_salary = ? WHERE id = ?",
-                [float("inf"), self.profile.pk],
-            )
-        with self.assertRaises(Exception) as ctx:
-            self.client.get(reverse("dashboards:index"))
-        self.assertEqual(type(ctx.exception).__name__, "InvalidOperation")
-
-    def test_audit_decimals_repair_restores_the_home_page(self):
-        from io import StringIO
-
-        from django.core.management import call_command
-
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE payroll_payrollprofile SET monthly_salary = ? WHERE id = ?",
-                [float("inf"), self.profile.pk],
-            )
-        buffer = StringIO()
-        call_command("audit_decimals", "--fix", "--set", "0.00", stdout=buffer)
-        self.assertIn("Repaired 1 cell", buffer.getvalue())
-        self.assertEqual(self.client.get(reverse("dashboards:index")).status_code, 200)
 
 
 class GreetingActsTest(TestCase):
@@ -597,18 +309,3 @@ class GreetingActsTest(TestCase):
             self.assertTrue(all(isinstance(t, str) and t for t in lines), period)
         self.assertEqual(len(set(texts)), len(texts))
 
-    def test_the_home_page_carries_the_lines_and_no_mascot(self):
-        from django.conf import settings
-
-        from apps.accounts.models import Company, Membership, User
-
-        company = Company.objects.create(name="Lines Co", slug="lines-co")
-        user = User.objects.create_user("lines-fan", password="x")
-        Membership.objects.create(user=user, company=company, role="developer")
-        self.client.force_login(user)
-        session = self.client.session
-        session[settings.ACTIVE_COMPANY_SESSION_KEY] = company.pk
-        session.save()
-        page = self.client.get(reverse("dashboards:index"))
-        self.assertContains(page, 'id="hm-lines"')
-        self.assertNotContains(page, '<canvas class="pt"')

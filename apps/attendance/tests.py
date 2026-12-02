@@ -142,126 +142,26 @@ class OnePunchPerDayTest(AttendanceTestBase):
 
 
 class PunchViewTest(AttendanceTestBase):
-    def test_requires_login(self):
-        response = self.client.get(reverse("attendance:my_attendance"))
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/login/", response["Location"])
+    pass
 
-    def test_check_in_then_out_via_view(self):
-        self.client.login(username="dev", password="pass1234")
 
-        response = self.client.post(reverse("attendance:punch"))
-        self.assertEqual(response.status_code, 302)
-        record = AttendanceRecord.objects.get(user=self.dev)
-        self.assertTrue(record.is_open)
 
-        # Age the check-in past the double-tap guard, as a real day would.
-        AttendanceRecord.objects.filter(pk=record.pk).update(
-            check_in=record.check_in - timedelta(minutes=5)
-        )
-        self.client.post(reverse("attendance:punch"))
-        record.refresh_from_db()
-        self.assertTrue(record.is_complete)
 
-    def test_punch_logs_activity(self):
-        self.client.login(username="dev", password="pass1234")
-        self.client.post(reverse("attendance:punch"))
-        AttendanceRecord.objects.update(check_in=timezone.now() - timedelta(minutes=5))
-        self.client.post(reverse("attendance:punch"))
 
-        events = set(
-            ActivityLog.objects.filter(company=self.company)
-            .values_list("event_type", flat=True)
-        )
-        self.assertIn("attendance_checked_in", events)
-        self.assertIn("attendance_checked_out", events)
-
-    def test_third_punch_does_not_double_log(self):
-        self.client.login(username="dev", password="pass1234")
-        for _ in range(3):
-            self.client.post(reverse("attendance:punch"))
-
-        count = ActivityLog.objects.filter(
-            company=self.company, event_type="attendance_checked_in"
-        ).count()
-        self.assertEqual(count, 1)
-
-    def test_htmx_punch_returns_partial(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.post(
-            reverse("attendance:punch"), HTTP_HX_REQUEST="true"
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("punch-control", response.content.decode())
-
-    def test_punch_writes_to_the_request_company_not_another(self):
-        self.client.login(username="outsider", password="pass1234")
-        self.client.post(reverse("attendance:punch"))
-
-        record = AttendanceRecord.objects.get(user=self.outsider)
-        self.assertEqual(record.company, self.other_company)
-        self.assertFalse(AttendanceRecord.objects.filter(user=self.dev).exists())
 
 
 class SelfServiceAccessTest(AttendanceTestBase):
-    def test_member_can_view_own_attendance(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(reverse("attendance:my_attendance"))
-        self.assertEqual(response.status_code, 200)
+    pass
 
-    def test_cannot_view_another_employees_attendance_via_user_id(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:my_attendance"),
-            {"user_id": self.owner.pk},
-        )
-        self.assertEqual(response.status_code, 403)
 
-    def test_viewer_role_can_punch(self):
-        """Any company member counts as an employee, whatever the role."""
-        self.client.login(username="viewer", password="pass1234")
-        self.client.post(reverse("attendance:punch"))
-        self.assertTrue(AttendanceRecord.objects.filter(user=self.viewer).exists())
 
 
 class PrivilegedScopeTest(AttendanceTestBase):
     """Admins may look at anyone in their own company, and no further."""
 
-    def test_admin_can_view_same_company_employee(self):
-        punch(self.company, self.dev)
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:my_attendance"), {"user_id": self.dev.pk}
-        )
-        self.assertEqual(response.status_code, 200)
-        # Must be the target's rows, not the admin's own.
-        self.assertEqual([r.user for r in response.context["records"]], [self.dev])
 
-    def test_admin_cannot_view_employee_of_another_company(self):
-        punch(self.other_company, self.outsider)
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:my_attendance"), {"user_id": self.outsider.pk}
-        )
-        self.assertEqual(response.status_code, 404)
 
-    def test_cannot_punch_on_behalf_of_someone_else(self):
-        """A user_id on the punch POST must not move anyone else's clock."""
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(reverse("attendance:punch"), {"user_id": self.dev.pk})
 
-        today = timezone.localdate()
-        self.assertTrue(AttendanceRecord.objects.filter(
-            user=self.owner, date=today).exists())
-        self.assertFalse(AttendanceRecord.objects.filter(
-            user=self.dev, date=today).exists())
-
-    def test_admin_timesheet_detail_rejects_other_company(self):
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:timesheet_detail", args=[self.outsider.pk])
-        )
-        self.assertEqual(response.status_code, 404)
 
     def punch_control_of(self, response):
         body = response.content.decode()
@@ -269,136 +169,18 @@ class PrivilegedScopeTest(AttendanceTestBase):
         end = body.find('class="att-stats"', start)
         return body[start:end]
 
-    def test_admin_viewing_other_hides_punch_button(self):
-        """The button renders the target's state but would punch the admin.
 
-        The panel itself is deliberately still rendered, read-only: hiding the
-        whole thing also hid the forgotten-check-out warning, which is the very
-        reason an admin opens somebody else's attendance page.
-        """
-        from apps.attendance.models import AttendanceRecord
 
-        day = timezone.localdate() - timedelta(days=2)
-        AttendanceRecord.objects.create(
-            company=self.company, user=self.dev, date=day,
-            check_in=timezone.make_aware(
-                datetime.combine(day, time(10, 0)), timezone.get_current_timezone()
-            ),
-        )
-        self.client.login(username="owner", password="pass1234")
-
-        own = self.client.get(reverse("attendance:my_attendance"))
-        self.assertIsNone(own.context["focus_user"])
-        self.assertTrue(own.context["can_punch"])
-        self.assertContains(own, "<button")
-
-        focused = self.client.get(
-            reverse("attendance:my_attendance"), {"user_id": self.dev.pk}
-        )
-        self.assertEqual(focused.context["focus_user"], self.dev)
-        control = self.punch_control_of(focused)
-        self.assertNotIn("<button", control)
-        self.assertNotIn("hx-post", control)
-        self.assertIn("no check-out", control)
-        # And the page says whose data it is, instead of claiming "My Attendance".
-        self.assertContains(focused, "dev")
-        self.assertNotContains(focused, "<h1>My Attendance</h1>")
-
-    def test_the_read_only_panel_reports_the_colleagues_days_not_the_admins(self):
-        """`record.user` is None on a day the colleague has not punched, so the
-        panel used to fall back to the *admin* and warn about the wrong person."""
-        from apps.attendance.models import AttendanceRecord
-
-        mine = timezone.localdate() - timedelta(days=4)
-        theirs = timezone.localdate() - timedelta(days=2)
-        for day, who in ((mine, self.viewer), (theirs, self.dev)):
-            AttendanceRecord.objects.create(
-                company=self.company, user=who, date=day,
-                check_in=timezone.make_aware(
-                    datetime.combine(day, time(10, 0)),
-                    timezone.get_current_timezone(),
-                ),
-            )
-        self.client.login(username="owner", password="pass1234")
-        control = self.punch_control_of(
-            self.client.get(
-                reverse("attendance:my_attendance"), {"user_id": self.dev.pk}
-            )
-        )
-        self.assertIn(f"{theirs:%b} {theirs.day}", control)
-        self.assertNotIn(f"{mine:%b} {mine.day}", control)
-
-    def test_member_always_sees_own_punch_panel(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:my_attendance"), {"user_id": self.dev.pk}
-        )
-        self.assertIsNone(response.context["focus_user"])
-        self.assertContains(response, 'id="punch-control"')
 
 
 class TeamViewAccessTest(AttendanceTestBase):
-    def test_owner_can_view_team(self):
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(reverse("attendance:team_attendance"))
-        self.assertEqual(response.status_code, 200)
+    pass
 
-    def test_links_out_of_the_team_list_are_not_swapped_into_it(self):
-        """The list is hx-boost'ed into #team-main; a link to another page must opt out, or that
-        page's whole shell (a second sidebar) is rendered inside this one."""
-        self.client.login(username="owner", password="pass1234")
-        for query in ("", "?view=week"):
-            html = self.client.get(reverse("attendance:team_attendance") + query).content.decode()
-            html = html[html.index('id="team-main"'):]
-            tags = re.findall(r'<a [^>]*href="/attendance/(?:\?[^"]*)?"[^>]*>', html)
-            self.assertTrue(tags)
-            for tag in tags:
-                self.assertIn('hx-boost="false"', tag)
 
-    def test_developer_cannot_view_team(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(reverse("attendance:team_attendance"))
-        self.assertEqual(response.status_code, 403)
 
-    def test_timesheet_is_admin_only(self):
-        self.client.login(username="dev", password="pass1234")
-        self.assertEqual(
-            self.client.get(reverse("attendance:timesheet")).status_code, 403
-        )
-        self.client.login(username="owner", password="pass1234")
-        self.assertEqual(
-            self.client.get(reverse("attendance:timesheet")).status_code, 200
-        )
 
-    def test_team_view_does_not_leak_other_company(self):
-        punch(self.other_company, self.outsider)
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(reverse("attendance:team_attendance"))
-        self.assertNotContains(response, self.outsider.username)
 
-    def test_outsider_team_view_shows_only_their_own_company(self):
-        """An owner of another company sees their team, never ours."""
-        punch(self.other_company, self.outsider)
-        self.client.login(username="outsider", password="pass1234")
-        response = self.client.get(reverse("attendance:team_attendance"))
 
-        self.assertEqual(response.status_code, 200)
-        # request.company resolves from the outsider's own Membership, so the
-        # team table must contain them and not Acme's members.
-        self.assertContains(response, "outsider")
-        self.assertNotContains(response, "dev@")
-        names = [row["user"].username for row in response.context["team"]]
-        self.assertEqual(names, ["outsider"])
-
-    def test_outsider_timesheet_is_scoped_to_their_company(self):
-        punch(self.company, self.dev)
-        self.client.login(username="outsider", password="pass1234")
-        response = self.client.get(reverse("attendance:timesheet"))
-        # Their own company has one member; ours must not leak in.
-        self.assertEqual(
-            [row["user"].username for row in response.context["rows"]],
-            ["outsider"],
-        )
 
 
 class AdminEditTest(AttendanceTestBase):
@@ -413,69 +195,11 @@ class AdminEditTest(AttendanceTestBase):
             check_in=check_in, check_out=check_in + timedelta(hours=8),
         )
 
-    def test_admin_can_edit_a_record(self):
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.post(
-            reverse("attendance:attendance_edit", args=[self.record.pk]),
-            {
-                "check_in": f"{self.record.date:%Y-%m-%d}T09:00",
-                "check_out": f"{self.record.date:%Y-%m-%d}T17:30",
-                "notes": "forgot to check out",
-            },
-        )
-        self.assertEqual(response.status_code, 302)
-        self.record.refresh_from_db()
-        self.assertTrue(self.record.is_edited)
-        self.assertEqual(self.record.worked_minutes, 510)
-        self.assertEqual(self.record.notes, "forgot to check out")
 
-    def test_edit_rejects_checkout_before_checkin(self):
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(
-            reverse("attendance:attendance_edit", args=[self.record.pk]),
-            {"check_in": "2026-01-05T17:00", "check_out": "2026-01-05T09:00"},
-        )
-        self.record.refresh_from_db()
-        self.assertEqual(self.record.worked_minutes, 480)
-        self.assertFalse(self.record.is_edited)
 
-    def test_non_admin_cannot_edit(self):
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.post(
-            reverse("attendance:attendance_edit", args=[self.record.pk]),
-            {"check_in": "2026-01-05T09:00", "check_out": "2026-01-05T10:00"},
-        )
-        self.assertEqual(response.status_code, 403)
 
-    def test_cannot_edit_another_companys_record(self):
-        self.client.login(username="outsider", password="pass1234")
-        response = self.client.post(
-            reverse("attendance:attendance_edit", args=[self.record.pk]),
-            {"check_in": "2026-01-05T09:00", "check_out": "2026-01-05T10:00"},
-        )
-        self.assertEqual(response.status_code, 404)
 
-    def test_empty_input_clears_the_punch(self):
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(
-            reverse("attendance:attendance_edit", args=[self.record.pk]),
-            {"check_in": "", "check_out": ""},
-        )
-        self.record.refresh_from_db()
-        self.assertIsNone(self.record.check_in)
-        self.assertIsNone(self.record.check_out)
 
-    def test_edit_logs_activity(self):
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(
-            reverse("attendance:attendance_edit", args=[self.record.pk]),
-            {"check_in": f"{self.record.date:%Y-%m-%d}T09:00", "check_out": f"{self.record.date:%Y-%m-%d}T17:00"},
-        )
-        self.assertTrue(
-            ActivityLog.objects.filter(
-                company=self.company, event_type="attendance_edited"
-            ).exists()
-        )
 
 
 class ReportTest(AttendanceTestBase):
@@ -587,26 +311,9 @@ class MonthParsingTest(AttendanceTestBase):
 
 
 class TimesheetViewTest(AttendanceTestBase):
-    def test_timesheet_accepts_month_param(self):
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(reverse("attendance:timesheet"), {"month": "2026-03"})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["month_label"], "March 2026")
+    pass
 
-    def test_timesheet_detail_is_scoped_to_the_company(self):
-        self.client.login(username="outsider", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:timesheet_detail", args=[self.dev.pk])
-        )
-        self.assertEqual(response.status_code, 404)
 
-    def test_timesheet_detail_for_member(self):
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:timesheet_detail", args=[self.dev.pk])
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Total")
 
 
 class MonthFilterTest(AttendanceTestBase):
@@ -630,91 +337,11 @@ class MonthFilterTest(AttendanceTestBase):
             check_out=check_in + timedelta(hours=8),
         )
 
-    def test_arrows_change_the_rows_not_just_the_label(self):
-        sept = date(2026, 9, 15)
-        aug = date(2026, 8, 15)
-        self._seed_day(sept)
-        self._seed_day(aug)
 
-        self.assertEqual(self._dates_in("2026-09"), {sept})
-        self.assertEqual(self._dates_in("2026-08"), {aug})
 
-    def test_month_with_no_records_is_empty(self):
-        self._seed_day(date(2026, 9, 15))
-        self.assertEqual(self._dates_in("2026-10"), set())
 
-    def test_default_view_shows_only_the_current_month(self):
-        today = timezone.localdate().replace(day=15)
-        self._seed_day(today)
-        # A day from a month ago must not leak into the unfiltered default view.
-        self._seed_day(date(2025, 3, 15))
 
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(reverse("attendance:my_attendance"))
-        self.assertEqual(
-            {r.date for r in response.context["records"]},
-            {today},
-        )
 
-    def test_this_month_button_returns_to_the_present(self):
-        """Guards against being stranded on a future month with no way back."""
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:my_attendance"), {"month": "2027-01"}
-        )
-        self.assertEqual(response.status_code, 200)
-
-        link = re.findall(
-            r'(<a href="([^"]*)"[^>]*>This month</a>)', response.content.decode()
-        )
-        self.assertEqual(len(link), 1, "expected exactly one This month link")
-        self.assertEqual(link[0][1], reverse("attendance:my_attendance"))
-        # Highlighted only while actually viewing the present.
-        self.assertNotIn("btn-primary", link[0][0])
-        self.assertIn(
-            "btn-primary",
-            self.client.get(
-                reverse("attendance:my_attendance"),
-                {"month": timezone.localdate().strftime("%Y-%m")},
-            ).content.decode(),
-        )
-
-    def test_this_month_button_keeps_the_target_employee(self):
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:timesheet_detail", args=[self.dev.pk]),
-            {"month": "2027-01"},
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(
-            response,
-            f'href="{reverse("attendance:timesheet_detail", args=[self.dev.pk])}"',
-        )
-
-    def test_no_duplicate_or_noop_this_month_links(self):
-        """A 'This month' link to ?month=<viewed month> is a no-op dead end.
-
-        Exactly one such link per page, and it must not point at the month
-        currently being viewed.
-        """
-        self.client.login(username="owner", password="pass1234")
-        urls = [
-            reverse("attendance:my_attendance"),
-            reverse("attendance:timesheet"),
-            reverse("attendance:timesheet_detail", args=[self.dev.pk]),
-        ]
-        pattern = r'<a href="([^"]*)"[^>]*>This month</a>'
-
-        for url in urls:
-            response = self.client.get(url, {"month": "2027-01"})
-            self.assertEqual(response.status_code, 200)
-            found = re.findall(pattern, response.content.decode())
-            self.assertEqual(
-                len(found), 1, f"{url} rendered {len(found)} 'This month' links"
-            )
-            self.assertNotIn(
-                "month=2027-01", found[0], f"{url}: 'This month' is a no-op"
-            )
 
 
 class LeaveShowsInAttendanceTest(AttendanceTestBase):
@@ -760,16 +387,6 @@ class LeaveShowsInAttendanceTest(AttendanceTestBase):
         rows = {r["user"].pk: r for r in service.get_team_today(self.company)}
         self.assertFalse(rows[self.dev.pk]["on_leave"])
 
-    def test_team_view_counts_leave_separately(self):
-        service.set_weekly_off(self.company, [])  # a weekly off has no absentees
-        today = timezone.localdate()
-        self.grant(self.dev, today, today, days=Decimal("1.0"))
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(reverse("attendance:team_attendance"))
-        self.assertEqual(response.context["leave_count"], 1)
-        # The employee on leave must not also be counted as absent.
-        self.assertEqual(response.context["absent_count"], 2)
-        self.assertContains(response, "On leave")
 
     def test_timesheet_counts_leave_days(self):
         first, _ = month_bounds(timezone.localdate().year, timezone.localdate().month)
@@ -788,15 +405,6 @@ class LeaveShowsInAttendanceTest(AttendanceTestBase):
         self.assertTrue(day["on_leave"])
         self.assertEqual(grid["leave_days"], 1)
 
-    def test_leave_day_shows_in_grid_html(self):
-        today = timezone.localdate()
-        self.grant(self.dev, today, today, days=Decimal("1.0"))
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:timesheet_detail", args=[self.dev.pk])
-            + f"?month={today.year}-{today.month:02d}"
-        )
-        self.assertContains(response, "att-leave")
 
     def test_leave_from_another_company_is_ignored(self):
         from apps.leave.models import LeaveRequest
@@ -1095,161 +703,21 @@ class MissingCheckoutTest(AttendanceTestBase):
         self.client.login(username="owner", password="pass1234")
         return self.client.get(reverse("attendance:team_attendance"))
 
-    def test_my_own_page_says_it_when_i_forgot_to_check_out(self):
-        """The page that started this: no flag at all, just an empty cell."""
-        record = self.open_record(days_ago=2)
-        body = self.my_page(month=self.month_of(record)).content.decode()
-        self.assertIn("not checked out", body)
-        self.assertIn("No check-out", body)
 
-    def test_my_own_page_does_not_call_a_live_punch_a_forgotten_one(self):
-        record = self.open_record(days_ago=0)
-        body = self.my_page(month=self.month_of(record)).content.decode()
-        # Today's open punch is legitimately "on clock" -- the flag is the
-        # absence of a forgotten-check-out warning, not its presence.
-        self.assertNotIn("not checked out", body)
-        self.assertIn("on clock", body)
 
-    def test_the_team_page_lists_it_and_offers_the_fix(self):
-        self.open_record(days_ago=4)
-        body = self.team_page().content.decode()
-        self.assertIn("No check-out", body)
-        self.assertIn("Set check-out", body)
 
-    def test_the_timesheet_counts_it_per_employee(self):
-        stale = self.open_record(days_ago=2)
-        self.open_record(days_ago=0)  # today's is legitimately open, not a fault
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(
-            reverse("attendance:timesheet"), {"month": self.month_of(stale)}
-        )
-        body = response.content.decode()
-        self.assertIn("No check-out", body)
-        rows = response.context["rows"]
-        dev_row = next(r for r in rows if r["user"] == self.dev)
-        self.assertEqual(dev_row["open_days"], 1)
 
-    def test_the_calendar_grid_flags_the_day_and_links_the_edit(self):
-        record = self.open_record(days_ago=1)
-        self.client.login(username="owner", password="pass1234")
-        body = self.client.get(
-            reverse("attendance:timesheet_detail", args=[self.dev.pk]),
-            {"month": self.month_of(record)},
-        ).content.decode()
-        self.assertIn("no out", body)
-        self.assertIn(reverse("attendance:attendance_edit", args=[record.pk]), body)
 
-    def test_the_edit_form_is_reachable_as_a_plain_link(self):
-        """The grid has no room for an inline form, but it has room for a link."""
-        record = self.open_record(days_ago=1)
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.get(reverse("attendance:attendance_edit",
-                                           args=[record.pk]))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "No check-out was recorded")
-        self.assertContains(response, f'id="edit_check_out_{record.pk}"')
 
-    def test_a_non_admin_cannot_open_the_edit_form(self):
-        record = self.open_record(days_ago=1)
-        self.client.login(username="dev", password="pass1234")
-        response = self.client.get(reverse("attendance:attendance_edit",
-                                           args=[record.pk]))
-        self.assertEqual(response.status_code, 403)
 
-    def test_the_edit_form_is_prefilled_with_the_end_of_the_shift(self):
-        """The admin is correcting a forgotten punch, not typing six fields.
 
-        Prefilled with closing time because the whole point of the cap is to
-        assume they left then; making the admin retype it defeats that.
-        """
-        record = self.open_record(days_ago=1)
-        shift = service.shift_for(self.company)
-        self.client.login(username="owner", password="pass1234")
-        body = self.client.get(reverse("attendance:attendance_edit",
-                                       args=[record.pk])).content.decode()
-        self.assertIn(
-            f'value="{record.date:%Y-%m-%d}T{shift.end_time:%H:%M}"', body
-        )
 
-    def test_an_admin_can_still_see_the_inline_edit_on_a_colleagues_page(self):
-        record = self.open_record(days_ago=2)
-        self.client.login(username="owner", password="pass1234")
-        body = self.client.get(
-            reverse("attendance:my_attendance"),
-            {"user_id": self.dev.pk, "month": self.month_of(record)},
-        ).content.decode()
-        self.assertIn("Set check-out", body)
-        self.assertIn(reverse("attendance:attendance_edit", args=[record.pk]), body)
-
-    def test_an_employee_gets_no_edit_button_on_their_own_page(self):
-        """The edit form is a payroll mutation, so it is admin-only.
-
-        Rendering it for everyone would mean posting to a URL that 403s.
-        """
-        record = self.open_record(days_ago=2)
-        body = self.my_page(month=self.month_of(record)).content.decode()
-        self.assertNotIn("Set check-out", body)
-        self.assertNotIn(reverse("attendance:attendance_edit", args=[record.pk]), body)
 
     # --- setting the check-out resolves every surface at once ---
 
-    def test_setting_the_check_out_clears_the_flag_everywhere(self):
-        record = self.open_record(days_ago=2)
-        day = record.date
-        end = timezone.make_aware(
-            datetime.combine(day, time(19, 0)), timezone.get_current_timezone()
-        )
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.post(
-            reverse("attendance:attendance_edit", args=[record.pk]),
-            {"check_in": f"{day:%Y-%m-%d}T10:00", "check_out": f"{day:%Y-%m-%d}T19:00"},
-        )
-        self.assertEqual(response.status_code, 302)
-        record.refresh_from_db()
-        self.assertFalse(record.is_stale)
-        self.assertEqual(record.worked_minutes, 540)
-        self.assertNotIn(
-            "not checked out", self.my_page(month=self.month_of(record)).content.decode()
-        )
 
-    def test_clearing_the_check_out_keeps_the_day_open(self):
-        """An admin may want it left open; the box can be emptied deliberately."""
-        record = self.open_record(days_ago=2)
-        day = record.date
-        self.client.login(username="owner", password="pass1234")
-        self.client.post(
-            reverse("attendance:attendance_edit", args=[record.pk]),
-            {"check_in": f"{day:%Y-%m-%d}T10:00", "check_out": ""},
-        )
-        record.refresh_from_db()
-        self.assertTrue(record.is_stale)
-        self.assertIsNone(record.check_out)
 
-    def test_it_returns_to_where_the_admin_started_editing(self):
-        record = self.open_record(days_ago=1)
-        day = record.date
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.post(
-            reverse("attendance:attendance_edit", args=[record.pk]),
-            {"check_in": f"{day:%Y-%m-%d}T10:00", "check_out": f"{day:%Y-%m-%d}T19:00",
-             "next": f"{reverse('attendance:timesheet_detail', args=[self.dev.pk])}?month=2026-01"},
-        )
-        self.assertRedirects(
-            response,
-            f"{reverse('attendance:timesheet_detail', args=[self.dev.pk])}?month=2026-01",
-        )
 
-    def test_an_off_site_next_is_refused(self):
-        """`next` is a redirect target from user input; `//evil.test` is a host."""
-        record = self.open_record(days_ago=1)
-        day = record.date
-        self.client.login(username="owner", password="pass1234")
-        response = self.client.post(
-            reverse("attendance:attendance_edit", args=[record.pk]),
-            {"check_in": f"{day:%Y-%m-%d}T10:00", "check_out": f"{day:%Y-%m-%d}T19:00",
-             "next": "//evil.test/pwn"},
-        )
-        self.assertRedirects(response, reverse("attendance:team_attendance"))
 
 
 class PunchPanelTest(AttendanceTestBase):
@@ -1299,306 +767,33 @@ class PunchPanelTest(AttendanceTestBase):
             datetime.combine(day, time(hour, minute)), timezone.get_current_timezone()
         )
 
-    def test_it_says_when_you_checked_in_not_only_how_long(self):
-        """The label said "since" and then printed a duration.
 
-        The clock time is the number an employee actually wants, and it was
-        nowhere on the panel.
-        """
-        self.punch_in(self.at(10, 2))
-        body = self.panel()
-        self.assertIn("On the clock since", body)
-        self.assertIn("10:02 AM", body)
 
-    def test_it_shows_the_office_hours(self):
-        """Arriving late is priced, so the shift has to be visible at the button."""
-        body = self.panel()
-        self.assertIn("Shift 10:00 AM–6:30 PM", body)
 
-    def test_it_says_late_the_moment_it_happens(self):
-        """Otherwise the first notice of a penalty is a payslip weeks later."""
-        self.punch_in(self.at(10, 45))
-        body = self.panel()
-        self.assertIn("45m late", body)
-        self.assertNotIn("on time", body)
 
-    def test_a_half_day_arrival_says_so(self):
-        self.punch_in(self.at(11, 20))
-        self.assertIn("half day", self.panel())
 
-    def test_arriving_on_time_says_on_time(self):
-        self.punch_in(self.at(10, 5))
-        body = self.panel()
-        self.assertIn("on time", body)
-        self.assertNotIn("m late", body)
 
-    def test_it_does_not_invent_lateness_before_you_arrive(self):
-        """No punch yet means no arrival time, so there is nothing to be late."""
-        body = self.panel_markup()
-        # The live "checking in now would be N min late" line is a preview that
-        # the browser computes; what must not appear is a *recorded* lateness.
-        self.assertNotIn('class="punch-late"', body)
-        self.assertNotIn("m late</", body)
-        self.assertIn("punch-latenote", body)
 
-    def test_the_lateness_it_shows_is_the_one_the_payslip_charges(self):
-        """Same `late_penalty_for` call, so the panel cannot quote a different
-        number from the payslip line it is warning about."""
-        record = self.punch_in(self.at(10, 45))
-        band = service.late_penalty_for(record, service.shift_for(self.company))["band"]
-        self.assertEqual(band, "major")
-        self.assertIn("45m late", self.panel_markup())
 
-    def test_the_elapsed_counter_is_not_announced_every_thirty_seconds(self):
-        """`aria-live` on a counter that refreshes every 30s interrupts forever."""
-        self.punch_in(self.at(10, 2))
-        body = self.panel_markup()
-        self.assertIn('x-text="elapsed"', body)
-        self.assertNotIn('aria-live', body)
 
-    def test_the_elapsed_counter_still_shows_a_value_without_javascript(self):
-        """Alpine only ticks the counter client-side; the server renders the
-        first value, or the box is blank until htmx and Alpine both boot."""
-        self.punch_in(self.at(10, 2))
-        body = self.panel_markup()
-        self.assertRegex(body, r'x-text="elapsed">\d+h \d{2}m<')
 
-    def test_the_punch_result_is_announced(self):
-        body = self.htmx_panel()
-        self.assertIn('role="status"', body)
-        self.assertIn("Checked in at", body)
 
-    def test_the_punch_notification_shows_indian_time_not_utc(self):
-        """The notification title is built server-side from `check_in`, which
-        is stored UTC, and raw `strftime` printed the UTC wall-clock (a 10:02
-        IST punch read 04:32 AM). The message and the notification must both
-        say the IST time, like `_penalty_reason` already did."""
-        from apps.notifications.models import Notification
 
-        self.client.login(username="dev", password="pass1234")
-        first = self.htmx_panel()
-        record = AttendanceRecord.objects.get(
-            company=self.company, user=self.dev, date=timezone.localdate()
-        )
-        ist = timezone.localtime(record.check_in).strftime("%I:%M %p")
-        utc = record.check_in.strftime("%I:%M %p")
-        self.assertIn(f"Checked in at {ist}.", first)
-        self.assertNotIn(f"Checked in at {utc}.", first)
-        notified = Notification.objects.get(user=self.dev, kind="system")
-        self.assertIn(f"Checked in at {ist}.", notified.title)
-        self.assertNotIn(f"Checked in at {utc}.", notified.title)
 
-    def test_the_punch_notification_body_names_lateness_or_the_day(self):
-        """The bell row carries a `body`, so a punch notification should use it:
-        on check-in the fee (`late_penalty_for`, same call the payslip quotes);
-        on check-out the day's tally and a nudge for earlier open days."""
-        from apps.attendance.service import punch_notification_body as _punch_notification_body
-        from apps.notifications.models import Notification
 
-        # Lateness is deterministic on the helper: a live punch lands at "now",
-        # which is never 45 minutes after the shift start. One row per
-        # person+date, so each band gets its own user.
-        late = AttendanceRecord.objects.create(
-            company=self.company, user=self.dev, date=timezone.localdate(),
-            check_in=self.at(10, 45),
-        )
-        body = _punch_notification_body(late, "checked_in", self.company)
-        self.assertIn("45 min late", body)
-        self.assertIn("₹100", body)  # same number the payslip quotes ("100.00")
-        self.assertIn("late fee", body)
-        self.assertIn(
-            "counts as a half day",
-            _punch_notification_body(
-                AttendanceRecord.objects.create(
-                    company=self.company, user=self.owner, date=timezone.localdate(),
-                    check_in=self.at(11, 20),
-                ),
-                "checked_in", self.company,
-            ),
-        )
-        self.assertEqual(
-            "On time for the 10:00 AM shift.",
-            _punch_notification_body(
-                AttendanceRecord.objects.create(
-                    company=self.company, user=self.viewer, date=timezone.localdate(),
-                    check_in=self.at(10, 2),
-                ),
-                "checked_in", self.company,
-            ),
-        )
 
-        # And the real check-out POST writes that body onto the notification.
-        extra = make_user("extra", self.company, "developer")
-        AttendanceRecord.objects.create(
-            company=self.company, user=extra, date=timezone.localdate(),
-            check_in=timezone.now() - timedelta(hours=2),  # safely past the 45s gap
-        )
-        self.client.login(username="extra", password="pass1234")
-        # htmx_panel() would re-login as `dev`; post directly so the punch
-        # (and its notification) belongs to `extra`.
-        self.client.post(reverse("attendance:punch"), headers={"HX-Request": "true"})
-        n = Notification.objects.filter(user=extra, kind="system").order_by("-id").first()
-        self.assertIn("worked today", n.body)
-        self.assertIn("short of a full", n.body)
 
-    def test_a_double_click_cannot_send_a_second_punch(self):
-        """The panel re-renders in place, so two rapid clicks both posted.
 
-        `punch` answered the second with its `unchanged` no-op, which replaced
-        "Checked in at 10:02 AM." with "already checked in and out" — the
-        employee saw the opposite of what happened.
-        """
-        body = self.panel()
-        self.assertIn('hx-disabled-elt="this"', body)
 
-    def test_the_button_still_works_without_javascript(self):
-        self.assertIn('method="post"', self.panel())
-        self.assertIn(f'action="{reverse("attendance:punch")}"', self.panel())
 
-    def test_both_buttons_exist_and_are_labelled(self):
-        """Once "on the clock", so the check-out button is reachable."""
-        self.assertIn("Check in", self.panel())
-        self.punch_in(self.at(10, 2))
-        self.assertIn("Check out", self.panel())
 
-    def test_the_two_buttons_are_visually_distinct(self):
-        """`punch-btn-in` / `punch-btn-out` were used but never defined, so both
-        buttons rendered as the same plain `.btn`."""
-        self.punch_in(self.at(10, 2))
-        body = self.panel()
-        from apps.core import assets
 
-        css = self.client.get(assets.css_url()).content.decode()
-        self.assertIn("punch-btn punch-btn-out", body)
-        for selector in (".punch-btn-in{", ".punch-btn-out{"):
-            self.assertIn(selector, css)
 
-    def test_the_panel_warns_about_a_forgotten_check_out(self):
-        """The complaint that started this: the panel said nothing about it."""
-        from apps.attendance.models import AttendanceRecord
 
-        today = timezone.localdate()
-        for offset in (1, 5):
-            day = today - timedelta(days=offset)
-            AttendanceRecord.objects.create(
-                company=self.company, user=self.dev, date=day,
-                check_in=self.at(10, 0, days_ago=offset),
-            )
-        body = self.panel()
-        self.assertIn("2 earlier days with no check-out", body)
-        self.assertIn("capped at one working", body)
 
-    def test_the_warning_lists_the_days_and_is_readable(self):
-        from apps.attendance.models import AttendanceRecord
 
-        day = timezone.localdate() - timedelta(days=3)
-        AttendanceRecord.objects.create(
-            company=self.company, user=self.dev, date=day,
-            check_in=self.at(10, 0, days_ago=3),
-        )
-        body = self.panel()
-        self.assertIn(f"{day:%b} {day.day}", body)
-        self.assertIn("until an admin closes it out", body)
 
-    def test_no_warning_when_every_day_is_closed(self):
-        self.punch_in(self.at(10, 2))
-        body = self.panel()
-        self.assertNotIn("no check-out", body)
 
-    def test_todays_open_punch_is_not_reported_as_a_forgotten_one(self):
-        """Today's record is legitimately open; calling it forgotten would make
-        the warning appear on every working day and stop meaning anything."""
-        self.punch_in(self.at(10, 2))
-        self.assertNotIn("no check-out", self.panel())
-
-    def test_the_warning_spans_every_month_not_the_one_on_screen(self):
-        """A punch from last month still costs the days between check-in and
-        closing time until it is fixed, so a month filter would hide it."""
-        from apps.attendance.models import AttendanceRecord
-
-        old = timezone.localdate() - timedelta(days=60)
-        AttendanceRecord.objects.create(
-            company=self.company, user=self.dev, date=old,
-            check_in=timezone.make_aware(
-                datetime.combine(old, time(10, 0)), timezone.get_current_timezone()
-            ),
-        )
-        self.client.login(username="dev", password="pass1234")
-        self.assertIn("no check-out", self.panel_markup())
-
-    def test_a_colleagues_forgotten_day_does_not_warn_you(self):
-        from apps.attendance.models import AttendanceRecord
-
-        day = timezone.localdate() - timedelta(days=2)
-        AttendanceRecord.objects.create(
-            company=self.company, user=self.viewer, date=day,
-            check_in=self.at(10, 0, days_ago=2),
-        )
-        self.assertNotIn("no check-out", self.panel())
-
-    def test_an_admin_reading_a_colleague_sees_that_colleagues_warning(self):
-        from apps.attendance.models import AttendanceRecord
-
-        day = timezone.localdate() - timedelta(days=2)
-        AttendanceRecord.objects.create(
-            company=self.company, user=self.dev, date=day,
-            check_in=self.at(10, 0, days_ago=2),
-        )
-        self.client.login(username="owner", password="pass1234")
-        body = self.client.get(
-            reverse("attendance:my_attendance"), {"user_id": self.dev.pk}
-        ).content.decode()
-        self.assertIn("no check-out", body)
-
-    def test_the_htmx_re_render_keeps_the_same_information(self):
-        """The punch response re-renders the partial, and a panel that loses the
-        shift hours or the lateness on the first click is worse than the old one."""
-        self.punch_in(self.at(10, 45))
-        self.client.login(username="dev", password="pass1234")
-        body = self.client.post(
-            reverse("attendance:punch"), headers={"HX-Request": "true"}
-        ).content.decode()
-        # Every state carries the shift and the lateness, so a punch cannot
-        # swap one for the other and lose the penalty the employee just incurred.
-        for state in ("Checked out", "45m late", "Shift 10:00 AM–6:30 PM"):
-            self.assertIn(state, body)
-        self.assertNotIn("punch-panel", body)
-
-    def test_a_first_punch_returns_a_complete_panel_not_a_stub(self):
-        self.client.login(username="dev", password="pass1234")
-        body = self.client.post(
-            reverse("attendance:punch"), headers={"HX-Request": "true"}
-        ).content.decode()
-        self.assertIn("Checked in at", body)
-        self.assertIn("Shift 10:00 AM–6:30 PM", body)
-        self.assertIn("Check out", body)
-
-    def test_an_admin_reading_a_colleague_is_offered_no_button(self):
-        """The button would punch the viewer, not the person on screen."""
-        self.client.login(username="owner", password="pass1234")
-        body = self.client.get(
-            reverse("attendance:my_attendance"), {"user_id": self.dev.pk}
-        ).content.decode()
-        control = body[body.index('id="punch-control"'):]
-        control = control[:control.index('class="att-stats"')]
-        self.assertNotIn("<button", control)
-        self.assertNotIn('hx-post', control)
-        self.assertNotIn("Check in", control)
-        self.assertNotIn("Check out", control)
-
-    def test_it_uses_the_shared_icon_set_not_hand_written_svg(self):
-        """`{% icon %}` is the project mechanism; this partial still had raw SVG
-        bodies, so the punch panel did not share the nav's stroke set."""
-        punch = self.panel_markup()
-        svgs = re.findall(r"<svg[^>]*>", punch)
-        self.assertTrue(svgs, "the punch panel draws no icon at all")
-        for svg in svgs:
-            self.assertIn('class="ic"', svg)
-
-    def test_there_is_no_dead_punch_panel_wrapper_left(self):
-        """`.punch-panel` was `justify-content:space-between` around exactly one
-        child, so the flex was doing nothing."""
-        self.assertNotIn("punch-panel", self.panel())
 
 
 class DoubleTapAndConstraintTest(AttendanceTestBase):
@@ -1619,15 +814,6 @@ class DoubleTapAndConstraintTest(AttendanceTestBase):
         self.assertEqual(action, "checked_out")
         self.assertIsNotNone(record.check_out)
 
-    def test_the_view_tells_the_person_what_happened(self):
-        self.client.login(username="dev", password="pass1234")
-        self.client.post(reverse("attendance:punch"))
-        response = self.client.post(reverse("attendance:punch"), follow=True)
-        self.assertContains(response, "Give it a minute")
-        from apps.attendance.models import AttendanceRecord
-
-        record = AttendanceRecord.objects.get(company=self.company, user=self.dev)
-        self.assertIsNone(record.check_out)
 
     def test_a_company_cannot_have_two_work_shifts(self):
         from django.db import IntegrityError, transaction
@@ -1643,40 +829,6 @@ class DoubleTapAndConstraintTest(AttendanceTestBase):
         self.assertEqual(service.shift_for(self.company).pk, first.pk)
 
 
-class EditedPunchValidationTest(AttendanceTestBase):
-    def setUp(self):
-        super().setUp()
-        from apps.attendance.models import AttendanceRecord
-
-        self.day = timezone.localdate() - timedelta(days=2)
-        self.record = AttendanceRecord.objects.create(
-            company=self.company, user=self.dev, date=self.day,
-            check_in=timezone.make_aware(datetime.combine(self.day, time(10, 0))),
-        )
-        self.client.login(username="owner", password="pass1234")
-        self.url = reverse("attendance:attendance_edit", args=[self.record.pk])
-
-    def post(self, check_in, check_out):
-        return self.client.post(self.url, {"check_in": check_in, "check_out": check_out}, follow=True)
-
-    def test_a_punch_on_another_day_is_refused(self):
-        other = self.day - timedelta(days=5)
-        response = self.post(f"{other:%Y-%m-%d}T10:00", "")
-        self.assertContains(response, "has to fall on")
-        self.record.refresh_from_db()
-        self.assertEqual(timezone.localtime(self.record.check_in).date(), self.day)
-
-    def test_a_future_check_out_is_refused(self):
-        future = timezone.localdate() + timedelta(days=3)
-        response = self.post(f"{self.day:%Y-%m-%d}T10:00", f"{future:%Y-%m-%d}T19:00")
-        self.assertContains(response, "cannot be in the future")
-
-    def test_a_night_shift_may_close_the_next_morning(self):
-        next_day = self.day + timedelta(days=1)
-        response = self.post(f"{self.day:%Y-%m-%d}T22:00", f"{next_day:%Y-%m-%d}T06:00")
-        self.assertContains(response, "Updated")
-        self.record.refresh_from_db()
-        self.assertIsNotNone(self.record.check_out)
 
 
 class TeamPageShowsYouTest(AttendanceTestBase):
@@ -1686,60 +838,18 @@ class TeamPageShowsYouTest(AttendanceTestBase):
         self.client.login(username=username, password="pass1234")
         return self.client.get(reverse("attendance:team_attendance"))
 
-    def test_your_own_row_is_first_and_marked(self):
-        response = self.get()
-        team = response.context["team"]
-        self.assertTrue(team[0]["is_me"])
-        self.assertEqual(team[0]["user"], self.owner)
-        self.assertContains(response, 'class="you"')
-        self.assertContains(response, "Your day")
 
-    def test_your_punch_shows_in_your_day_card(self):
-        punch(self.company, self.owner, moment=timezone.now() - timedelta(hours=2))
-        response = self.get()
-        self.assertEqual(response.context["me"]["state"], "clock")
-        self.assertContains(response, "On the clock since")
 
-    def test_every_row_links_to_that_persons_history(self):
-        response = self.get()
-        self.assertContains(response, f"?user_id={self.dev.pk}")
 
-    def test_an_old_day_can_be_opened_and_a_future_one_cannot(self):
-        self.client.login(username="owner", password="pass1234")
-        old = timezone.localdate() - timedelta(days=3)
-        page = self.client.get(reverse("attendance:team_attendance"), {"date": old.isoformat()})
-        self.assertEqual(page.context["day"], old)
-        self.assertFalse(page.context["is_today"])
-        future = timezone.localdate() + timedelta(days=5)
-        page = self.client.get(reverse("attendance:team_attendance"), {"date": future.isoformat()})
-        self.assertEqual(page.context["day"], timezone.localdate())
 
-    def test_the_calendar_view_is_named_and_swaps_in_place(self):
-        self.assertContains(self.get(), "Calendar view")
-        partial = self.client.get(reverse("attendance:team_attendance"), {"view": "week"}, HTTP_HX_REQUEST="true")
-        self.assertContains(partial, 'id="team-main"')
-        self.assertNotContains(partial, "<html")
 
-    def test_no_email_addresses_are_shown(self):
-        self.assertNotContains(self.get(), "@test.local")
 
 
 class PunchPanelLiveCounterTest(AttendanceTestBase):
     """The counter's start time used to be pasted in as an unquoted ISO string,
     which is a syntax error in Alpine, so it never ticked."""
 
-    def test_the_start_is_an_integer_not_a_bare_date(self):
-        record, _ = punch(self.company, self.dev, moment=timezone.now() - timedelta(hours=1))
-        self.client.login(username="dev", password="pass1234")
-        body = self.client.get(reverse("attendance:my_attendance")).content.decode()
-        expected = int(record.check_in.timestamp() * 1000)
-        self.assertIn(f"since: {expected},", body)
-        self.assertNotRegex(body, r"since: \d{4}-\d{2}-\d{2}T")
 
-    def test_the_week_strip_is_there(self):
-        self.client.login(username="dev", password="pass1234")
-        body = self.client.get(reverse("attendance:my_attendance")).content.decode()
-        self.assertEqual(body.count('class="week-day'), 7)
 
 
 class WeekendWorkNotLateTest(TestCase):
@@ -1756,52 +866,12 @@ class WeekendWorkNotLateTest(TestCase):
             self.assertEqual(lateness_for(rec, shift), expected)
 
 
-class TimesheetCsvTest(TestCase):
-    def setUp(self):
-        from django.contrib.auth import get_user_model
 
-        from apps.accounts.models import Company, Membership
-
-        User = get_user_model()
-        self.co = Company.objects.create(name="Csv Co", slug="csv-co")
-        self.owner = User.objects.create_user("csvowner", password="pw")
-        self.dev = User.objects.create_user("csvdev", password="pw")
-        Membership.objects.create(user=self.owner, company=self.co, role="owner")
-        Membership.objects.create(user=self.dev, company=self.co, role="developer")
-
-    def login(self, name):
-        self.client.login(username=name, password="pw")
-        s = self.client.session
-        s["active_company_id"] = self.co.pk
-        s.save()
-
-    def test_the_timesheet_csv_is_for_admins_only(self):
-        self.login("csvdev")
-        self.assertEqual(self.client.get("/attendance/timesheet/?export=csv").status_code, 403)
-        self.client.logout()
-        self.login("csvowner")
-        r = self.client.get("/attendance/timesheet/?export=csv")
-        self.assertEqual(r.status_code, 200)
-        self.assertIn("Employee,Present days", r.content.decode("utf-8-sig"))
 
 
 class HolidayShowsAsHolidayTest(AttendanceTestBase):
     """A company holiday is not an absence and not "no punch"."""
 
-    def test_team_day_and_calendar_say_holiday_not_absent(self):
-        from apps.payroll.models import Holiday
-
-        day = timezone.localdate() - timedelta(days=1)
-        while day.weekday() >= 5:
-            day -= timedelta(days=1)
-        Holiday.objects.create(company=self.company, date=day, name="Diwali")
-        self.client.login(username="owner", password="pass1234")
-        page = self.client.get(reverse("attendance:team_attendance"), {"date": day.isoformat()})
-        self.assertEqual(page.context["holiday"], "Diwali")
-        self.assertEqual(page.context["absent_count"], 0)
-        self.assertContains(page, "Holiday: Diwali")
-        week = self.client.get(reverse("attendance:team_attendance"), {"view": "week", "date": day.isoformat()})
-        self.assertContains(week, ">Holiday<")
 
     def test_my_month_marks_the_day_as_rest_with_its_name(self):
         from apps.payroll.models import Holiday

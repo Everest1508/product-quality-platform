@@ -31,12 +31,10 @@ class SurveySerializer(serializers.Serializer):
     created_by = PersonSerializer(allow_null=True)
     created_at = serializers.DateTimeField()
     response_count = serializers.IntegerField()
-    public_url = serializers.SerializerMethodField(help_text="The page customers answer on; null unless active.")
+    public_url = serializers.SerializerMethodField(help_text="Always null: the public answer page is gone from this server.")
 
     def get_public_url(self, survey) -> str | None:
-        if survey.status != Survey.Status.ACTIVE:
-            return None
-        return self.context["request"].build_absolute_uri(reverse("feedback:public_survey", args=[survey.pk]))
+        return None
 
 
 class SurveyListSerializer(serializers.Serializer):

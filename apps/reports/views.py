@@ -3,14 +3,9 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.http import Http404
-from django.shortcuts import render
-from django.views import View
 from django.utils import timezone
 
-from apps.core.mixins import CompanyAdminRequiredMixin
-
-from . import exports
-from .registry import GROUPS, PERIODS, REPORTS, Ctx, period_dates, visible
+from .registry import PERIODS, REPORTS, Ctx, period_dates
 
 ROW_LIMIT = 500
 
@@ -39,16 +34,9 @@ def show(v):
     return str(v), False
 
 
-class HubView(CompanyAdminRequiredMixin, View):
-    def get(self, request):
-        labels = {k: l for k, l, _ in GROUPS}
-        mine = sorted(visible(True), key=lambda r: r.title)
-        items = [{"key": r.key, "title": r.title, "blurb": r.blurb, "group": r.group, "glabel": labels[r.group]} for r in mine]
-        groups = [{"key": k, "label": l, "count": sum(i["group"] == k for i in items)} for k, l, _ in GROUPS]
-        return render(request, "reports/hub.html", {"items": items, "groups": [g for g in groups if g["count"]], "total": len(items)})
+class RunView:
+    """Reads a report's filters from the request. The API builds the report from this."""
 
-
-class RunView(CompanyAdminRequiredMixin, View):
     def context(self, request, key):
         rep = REPORTS.get(key)
         admin = request.company_role in ("owner", "admin")
@@ -68,25 +56,3 @@ class RunView(CompanyAdminRequiredMixin, View):
         if "person" in rep.filters and admin and g.get("person", "").isdigit():
             ctx.person = get_user_model().objects.filter(pk=g["person"], memberships__company=request.company).first()
         return rep, ctx, preset
-
-    def get(self, request, key):
-        rep, ctx, preset = self.context(request, key)
-        result = rep.run(ctx)
-        fmt = request.GET.get("export")
-        if fmt == "xlsx":
-            return exports.xlsx_file(rep, ctx, result)
-        if fmt == "csv":
-            return exports.csv_file(rep, ctx, result)
-        total = len(result.rows)
-        shown = [[show(c) for c in r] for r in result.rows[:ROW_LIMIT]]
-        keep = request.GET.copy()
-        keep.pop("export", None)
-        return render(request, "reports/run.html", {
-            "rep": rep, "ctx": ctx, "result": result, "rows": shown, "total": total, "limit": ROW_LIMIT,
-            "periods": PERIODS, "preset": preset if preset else ("" if request.GET.get("start") else "30d"),
-            "products": ctx.products.order_by("name") if "product" in rep.filters else [],
-            "people": (get_user_model().objects.filter(memberships__company=request.company).order_by("username")
-                       if "person" in rep.filters and ctx.is_admin else []),
-            "query": keep.urlencode(),
-            "group_label": dict((k, l) for k, l, _ in GROUPS).get(rep.group, ""),
-        })

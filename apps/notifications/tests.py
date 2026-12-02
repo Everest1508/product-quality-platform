@@ -80,46 +80,13 @@ class ViewsTest(Base):
         self.theirs = service.notify(user=self.ann, company=self.company, kind="comment", title="Hers", url="/tickets/9/")
         self.client.login(username="bob", password="pass1234")
 
-    def test_the_feed_has_only_my_notifications(self):
-        data = self.client.get(reverse("notifications:feed")).json()
-        self.assertEqual(data["unread"], 1)
-        self.assertEqual([i["title"] for i in data["items"]], ["Mine"])
 
-    def test_the_feed_is_per_workspace(self):
-        service.notify(user=self.bob, company=self.other, kind="system", title="Elsewhere")
-        data = self.client.get(reverse("notifications:feed")).json()
-        self.assertNotIn("Elsewhere", [i["title"] for i in data["items"]])
 
-    def test_opening_marks_read_and_goes_to_the_page(self):
-        response = self.client.get(reverse("notifications:open", args=[self.mine.pk]))
-        self.assertRedirects(response, "/tickets/9/", fetch_redirect_response=False)
-        self.mine.refresh_from_db()
-        self.assertTrue(self.mine.is_read)
 
-    def test_someone_elses_notification_is_a_404(self):
-        self.assertEqual(self.client.get(reverse("notifications:open", args=[self.theirs.pk])).status_code, 404)
-        self.theirs.refresh_from_db()
-        self.assertFalse(self.theirs.is_read)
 
-    def test_a_stored_unsafe_url_cannot_redirect_off_site(self):
-        Notification.objects.filter(pk=self.mine.pk).update(url="https://evil.example/")
-        response = self.client.get(reverse("notifications:open", args=[self.mine.pk]))
-        self.assertRedirects(response, reverse("notifications:list"), fetch_redirect_response=False)
 
-    def test_mark_all_read_touches_only_mine(self):
-        self.client.post(reverse("notifications:read_all"))
-        self.mine.refresh_from_db(); self.theirs.refresh_from_db()
-        self.assertTrue(self.mine.is_read)
-        self.assertFalse(self.theirs.is_read)
 
-    def test_the_list_page_renders_and_filters(self):
-        self.assertContains(self.client.get(reverse("notifications:list")), "Mine")
-        self.client.get(reverse("notifications:open", args=[self.mine.pk]))
-        self.assertNotContains(self.client.get(reverse("notifications:list") + "?filter=unread"), "Mine")
 
-    def test_signed_out_visitors_are_sent_away(self):
-        self.client.logout()
-        self.assertNotEqual(self.client.get(reverse("notifications:feed")).status_code, 200)
 
 
 class AssignmentTest(Base):
@@ -147,17 +114,8 @@ class PushSubscriptionTest(Base):
         c = Client(); c.login(username=name, password="pass1234")
         return c.post(reverse("notifications:push_subscribe"), json.dumps(data), content_type="application/json")
 
-    def test_it_stores_a_subscription(self):
-        self.assertEqual(self.post(self.payload).status_code, 200)
-        self.assertEqual(PushSubscription.objects.get().user, self.bob)
 
-    def test_a_second_person_on_the_same_browser_takes_it_over(self):
-        self.post(self.payload, "bob"); self.post(self.payload, "ann")
-        self.assertEqual(PushSubscription.objects.get().user, self.ann)
 
-    def test_bad_payloads_are_a_400(self):
-        for bad in ({}, {"endpoint": "http://insecure", "keys": {"p256dh": "k", "auth": "a"}}, {"endpoint": "https://x", "keys": {}}):
-            self.assertEqual(self.post(bad).status_code, 400, bad)
 
     @override_settings(WEBPUSH_VAPID_PRIVATE_KEY="priv", WEBPUSH_VAPID_SUBJECT="mailto:a@b.c")
     def test_a_push_goes_to_each_subscription_of_the_recipient_only(self):
@@ -206,9 +164,4 @@ class LiveDeliveryTest(TransactionTestCase):
 
 
 class KindFilterTest(ViewsTest):
-    def test_the_list_can_be_filtered_by_kind(self):
-        service.notify(user=self.bob, company=self.company, kind="mention", title="Zed mentioned you", actor=self.ann)
-        r = self.client.get(reverse("notifications:list") + "?kind=mention")
-        self.assertContains(r, "Zed mentioned you")
-        self.assertNotContains(r, ">Mine<")
-        self.assertContains(r, 'name="kind"')
+    pass

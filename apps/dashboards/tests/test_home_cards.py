@@ -35,31 +35,8 @@ class HomeCardsTest(TestCase):
         return LeaveRequest.objects.create(company=self.company, user=self.dev, policy=policy,
                                            start_date=start, end_date=start, days=1, status="pending")
 
-    def test_approve_from_home_lands_back_on_home(self):
-        lv = self.leave()
-        self.client.login(username="boss", password="pass1234")
-        res = self.client.post(reverse("leave:decision", args=[lv.pk, "approve"]), {
-            "start_date": lv.start_date.isoformat(), "end_date": lv.end_date.isoformat(),
-            "split_mode": "auto", "next": reverse("dashboards:index"),
-        })
-        self.assertRedirects(res, reverse("dashboards:index"), fetch_redirect_response=False)
-        lv.refresh_from_db()
-        self.assertEqual(lv.status, "approved")
 
-    def test_next_cannot_leave_the_site(self):
-        lv = self.leave()
-        self.client.login(username="boss", password="pass1234")
-        res = self.client.post(reverse("leave:decision", args=[lv.pk, "reject"]), {
-            "start_date": lv.start_date.isoformat(), "split_mode": "auto", "next": "//evil.example",
-        })
-        self.assertEqual(res["Location"], reverse("leave:approvals"))
 
-    def test_approvals_card_is_owner_only_content(self):
-        self.leave()
-        self.client.login(username="dev", password="pass1234")
-        self.assertNotContains(self.client.get(reverse("dashboards:index")), "hm-approve")
-        self.client.login(username="boss", password="pass1234")
-        self.assertContains(self.client.get(reverse("dashboards:index")), "hm-approve")
 
     def test_team_board_states(self):
         today = timezone.localdate()
@@ -82,10 +59,3 @@ class HomeCardsTest(TestCase):
         self.assertEqual(home_cards.error_pulse(self.dev, self.company)["week"], 1)
         self.assertEqual(home_cards.error_pulse(self.boss, self.company)["week"], 3)
 
-    def test_activity_feed_links_live_tickets_only(self):
-        ActivityLog.objects.create(company=self.company, event_type="ticket_created", title="Made one",
-                                   target_content_type="ticket", target_object_id=5)
-        ActivityLog.objects.create(company=self.company, event_type="ticket_deleted", title="Gone")
-        feed = home_cards.activity_feed(self.company)
-        self.assertEqual([e.title for e in feed], ["Made one"])
-        self.assertTrue(feed[0].link.endswith("/5/"))

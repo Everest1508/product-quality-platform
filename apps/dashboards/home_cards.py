@@ -124,7 +124,7 @@ def activity_feed(company, limit=30):
         ActivityLog.objects.filter(company=company, event_type__in=FEED_EVENTS)
         .select_related("actor").order_by("-created_at")[:limit]
     )
-    names = {"ticket": "tickets:ticket_detail", "error": "errors:error_detail"}
+    paths = {"ticket": "/tickets/{}/", "error": "/errors/{}/"}
     for r in rows:
-        r.link = reverse(names[r.target_content_type], args=[r.target_object_id]) if r.target_content_type in names and r.target_object_id else ""
+        r.link = paths[r.target_content_type].format(r.target_object_id) if r.target_content_type in paths and r.target_object_id else ""
     return rows

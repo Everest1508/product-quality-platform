@@ -20,7 +20,6 @@ from apps.accounts.models import ExternalAccessToken, Membership
 from apps.dsr.forms import DSREntryForm
 from apps.dsr.models import DSREntry
 from apps.dsr.service import parse_day, submission_window, suggestions
-from apps.dsr.views import _is_privileged
 from django.db.models import Q
 from django.utils.text import slugify
 
@@ -430,3 +429,8 @@ def _create_project(self, request):
         actor=request.user, target_content_type="product", target_object_id=product.pk,
     )
     return Response({"id": product.pk, "key": product.key, "name": product.name}, status=status.HTTP_201_CREATED)
+
+
+def _is_privileged(user, company):
+    membership = Membership.objects.filter(user=user, company=company).first()
+    return bool(membership and membership.role in (Membership.Role.OWNER, Membership.Role.ADMIN))

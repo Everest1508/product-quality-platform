@@ -197,11 +197,6 @@ class NeverHtmlTest(WebCase):
         Membership.objects.filter(user=self.ann).delete()
         self.assertError(self.login(token=token), 400, "no_workspace")
 
-    def test_html_pages_still_redirect_a_removed_member(self):
-        self.client.force_login(self.ann)
-        Membership.objects.filter(user=self.ann).delete()
-        r = self.client.get("/tickets/")
-        self.assertRedirects(r, "/login/", fetch_redirect_response=False)
 
     def test_unknown_paths_and_missing_slash_are_json_404(self):
         for path in ("/api/web", "/api/web/", "/api/web/v1/", "/api/web/v1/nope/", "/api/web/v1/session", "/api/web/v2/session/"):

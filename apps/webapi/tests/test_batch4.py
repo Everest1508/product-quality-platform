@@ -178,17 +178,6 @@ class ErrorReadTest(Batch4Case):
         for wrong in ("?product=abc", "?product=99999999999999999999", "?status=nope", f"?product={self.zep.pk}"):
             self.assertEqual(self.ids(wrong), [], wrong)
 
-    def test_severity_sorts_by_rank_and_matches_the_html_page(self):
-        self.as_user(self.ann)
-        self.client.force_login(self.ann)
-        session = self.client.session
-        session["active_company_id"] = self.acme.pk
-        session.save()
-        self.assertEqual(self.ids("?sort=severity"), [self.boom.pk, self.zerr.pk, self.meh.pk])
-        for query in ("?sort=severity", "?sort=-severity", "?sort=title", "?status=open", "?product=abc"):
-            self.assertEqual(self.ids(query), self.html_ids(query), query)
-        r = self.client.get(f"/products/{self.aum.pk}/errors/?sort=severity&product=abc")
-        self.assertEqual([g.pk for g in r.context["page"]], [self.boom.pk, self.meh.pk])
 
     def test_regressed_filter(self):
         ErrorGroup.objects.filter(pk=self.boom.pk).update(regression_count=2)

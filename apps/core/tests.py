@@ -419,129 +419,28 @@ class VersionFooterUiTest(TestCase):
         self.user = get_user_model().objects.create_user(username="owner", password="pass1234")
         Membership.objects.create(user=self.user, company=self.company, role=Membership.Role.OWNER)
 
-    def test_sidebar_shows_a_clickable_version(self):
-        self.client.force_login(self.user)
-        body = self.client.get("/tickets/").content.decode()
-        self.assertIn("data-changelog-open", body)
-        self.assertIn('aria-haspopup="dialog"', body)
-        self.assertIn(f"v{settings.APP_VERSION}", body)
 
-    def test_version_label_describes_what_the_button_does(self):
-        self.client.force_login(self.user)
-        body = self.client.get("/tickets/").content.decode()
-        self.assertIn(f'aria-label="What\'s new in v{settings.APP_VERSION}"', body)
 
-    def test_dialog_is_present_and_reads_from_the_api(self):
-        self.client.force_login(self.user)
-        body = self.client.get("/tickets/").content.decode()
-        from apps.core import assets
 
-        self.assertIn('id="pq-changelog"', body)
-        self.assertIn("/api/v1/changelog/", self.client.get(assets.js_url("changelog")).content.decode())
 
-    def test_dialog_sits_outside_the_clipped_sidebar(self):
-        """.sidebar is overflow-x:hidden; a dialog inside it would be clipped."""
-        self.client.force_login(self.user)
-        body = self.client.get("/tickets/").content.decode()
-        self.assertGreater(body.index('id="pq-changelog"'), body.index('class="shell"'))
-
-    def test_trigger_dispatches_the_event_the_dialog_listens_for(self):
-        self.client.force_login(self.user)
-        from apps.core import assets
-
-        body = self.client.get("/tickets/").content.decode()
-        self.assertIn("data-changelog-open", body)
-        sidebar = self.client.get(assets.js_url("sidebar")).content.decode()
-        self.assertIn("[data-changelog-open]", sidebar)
-        self.assertIn("pq:changelog", sidebar)
 
     def test_logged_out_pages_have_no_version_footer(self):
         body = self.client.get("/login/").content.decode()
         self.assertNotIn("data-changelog-open", body)
         self.assertNotIn('id="pq-changelog"', body)
 
-    def test_trigger_is_reachable_by_keyboard(self):
-        self.client.force_login(self.user)
-        from apps.core import assets
-
-        self.assertIn(assets.css_url(), self.client.get("/tickets/").content.decode())
-        css = self.client.get(assets.css_url()).content.decode()
-        self.assertIn("side-version:focus-visible", css)
 
 
 
-class BrandFileTests(TestCase):
-    def test_favicon_and_touch_icon_are_served(self):
-        for url, kind in (("/favicon.ico", "image/"), ("/brand/favicon-32.png", "image/png"),
-                          ("/brand/apple-touch-icon.png", "image/png")):
-            r = self.client.get(url)
-            self.assertEqual(r.status_code, 200, url)
-            self.assertTrue(r["Content-Type"].startswith(kind), url)
-
-    def test_other_names_do_not_resolve(self):
-        for url in ("/brand/README.md", "/brand/nope.png", "/brand/..%2Fsvg%2Fmark-blue.svg"):
-            self.assertEqual(self.client.get(url).status_code, 404, url)
 
 
-class PwaTests(TestCase):
-    def test_manifest_is_valid_and_points_at_real_icons(self):
-        r = self.client.get("/manifest.webmanifest")
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r["Content-Type"], "application/manifest+json")
-        data = r.json()
-        self.assertEqual(data["display"], "standalone")
-        self.assertEqual(data["start_url"], "/")
-        purposes = {(i["sizes"], i["purpose"]) for i in data["icons"]}
-        self.assertIn(("192x192", "any"), purposes)
-        self.assertIn(("512x512", "maskable"), purposes)
-        for icon in data["icons"]:
-            self.assertEqual(self.client.get(icon["src"]).status_code, 200, icon["src"])
 
-    def test_service_worker_is_served_from_root_and_never_cached(self):
-        r = self.client.get("/sw.js")
-        self.assertEqual(r.status_code, 200)
-        self.assertTrue(r["Content-Type"].startswith("application/javascript"))
-        self.assertEqual(r["Service-Worker-Allowed"], "/")
-        self.assertIn("no-cache", r["Cache-Control"])
-        self.assertIn(settings.APP_VERSION, r.content.decode())
 
-    def test_the_worker_warms_exactly_the_cdn_files_the_page_loads(self):
-        """If base.html bumps htmx or Alpine and sw.js does not, the warm copy is dead weight."""
-        page = self.client.get("/login/").content.decode()
-        worker = self.client.get("/sw.js").content.decode()
-        for url in (
-            "https://unpkg.com/htmx.org@2.0.4",
-            "https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js",
-            "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap",
-        ):
-            self.assertIn(url, page, url)
-            self.assertIn(url, worker, url)
 
-    def test_scripts_do_not_block_the_first_paint(self):
-        page = self.client.get("/login/").content.decode()
-        self.assertIn('<script defer src="https://unpkg.com/htmx.org@2.0.4">', page)
 
-    def test_manifest_falls_back_to_minimal_ui_and_has_shortcuts_that_stay_in_scope(self):
-        data = self.client.get("/manifest.webmanifest").json()
-        self.assertEqual(data["display_override"], ["standalone", "minimal-ui"])
-        self.assertGreaterEqual(len(data["shortcuts"]), 5)
-        for shortcut in data["shortcuts"]:
-            self.assertTrue(shortcut["url"].startswith(data["scope"]), shortcut)
 
-    def test_offline_page_needs_no_login(self):
-        r = self.client.get("/offline/")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "You are offline")
 
-    def test_pages_link_the_manifest_and_register_the_worker(self):
-        r = self.client.get("/login/")
-        self.assertContains(r, 'rel="manifest"')
-        self.assertContains(r, "viewport-fit=cover")
-        from apps.core import assets
 
-        # The registration lives in its own script file, which the page links.
-        self.assertContains(r, f'src="{assets.js_url("pwa")}"')
-        self.assertIn("serviceWorker.register('/sw.js'", self.client.get(assets.js_url("pwa")).content.decode())
 
 
 class TemplateCommentTest(TestCase):
@@ -561,30 +460,9 @@ class TemplateCommentTest(TestCase):
         self.assertEqual(offenders, [], "use {% comment %} for notes that span lines")
 
 
-class ShortAgoTest(TestCase):
-    """`short_ago` keeps table cells to one line."""
 
-    def test_keeps_only_the_largest_unit(self):
-        from datetime import timedelta
 
-        from django.utils import timezone
 
-        from apps.core.templatetags.time_tags import short_ago
-
-        value = timezone.now() - timedelta(days=2, hours=3)
-        self.assertEqual(short_ago(value), "2 days ago")
-
-    def test_a_moment_ago(self):
-        from django.utils import timezone
-
-        from apps.core.templatetags.time_tags import short_ago
-
-        self.assertEqual(short_ago(timezone.now()), "just now")
-
-    def test_empty_value(self):
-        from apps.core.templatetags.time_tags import short_ago
-
-        self.assertEqual(short_ago(None), "")
 
 
 class ChangelogSummaryTest(TestCase):
@@ -653,16 +531,6 @@ class ShippedChangelogTest(TestCase):
                         self.assertRegex(lead.group(1), r"[.!?]$", item[:80])
 
 
-class ChangelogDialogDesignTest(TestCase):
-    def setUp(self):
-        self.user = get_user_model().objects.create_user("dlg", "d@t.local", "pass1234")
-        Company.objects.create(name="C", slug="c")
-        company = Company.objects.get(slug="c")
-        Membership.objects.create(user=self.user, company=company, role="owner")
-        self.client.force_login(self.user)
-
-    def body(self):
-        return self.client.get("/tickets/").content.decode()
 
 
 
@@ -682,65 +550,14 @@ class ReleaseNameTest(TestCase):
         self.assertEqual(changelog_module.get_version_info()["name"], named[0]["name"])
 
 
-class ChangelogDialogTest(TestCase):
-    def setUp(self):
-        self.user = get_user_model().objects.create_user("dlg2", "d2@t.local", "pass1234")
-        company = Company.objects.create(name="C2", slug="c2")
-        Membership.objects.create(user=self.user, company=company, role="owner")
-        self.client.force_login(self.user)
-
-    def test_the_whats_new_window_is_a_release_list_and_a_pane_and_shows_once(self):
-        from apps.core import assets
-
-        body = self.client.get("/tickets/").content.decode()
-        self.assertIn('id="pq-changelog"', body)
-        for marker in ('id="cl-rail"', 'id="cl-pane"'):
-            self.assertIn(marker, body)
-        for gone in ('id="cl-search"', 'id="cl-chips"'):
-            self.assertNotIn(gone, body)
-        self.assertIn(f'data-version="{settings.APP_VERSION}"', body)
-        # Its behaviour is its own file, linked from the page, not inline script.
-        self.assertIn(f'src="{assets.js_url("changelog")}"', body)
-        self.assertIn("pq:seen-version", self.client.get(assets.js_url("changelog")).content.decode())
 
 
-class ErrorPagesTest(TestCase):
-    def test_a_missing_page_and_a_crash_get_calm_pages_with_a_way_home(self):
-        from django.test import override_settings
-
-        with override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver"]):
-            r = self.client.get("/definitely/not/here/")
-        self.assertEqual(r.status_code, 404)
-        self.assertContains(r, "couldn’t find that page", status_code=404)
-        self.assertContains(r, 'href="/dashboards/"', status_code=404)
-        from django.template.loader import render_to_string
-
-        self.assertIn("Something went wrong", render_to_string("500.html"))
 
 
-class AppCssAssetTest(TestCase):
-    """The stylesheet is one cached, compressed file, not text inside every page."""
 
-    def test_page_links_the_file_and_does_not_inline_it(self):
-        from apps.core import assets
 
-        body = self.client.get("/login/").content.decode()
-        self.assertIn(f'href="{assets.css_url()}"', body)
-        self.assertNotIn("--accent-soft", body)
 
-    def test_file_is_cached_for_a_year_and_gzips(self):
-        from apps.core import assets
 
-        url = assets.css_url()
-        resp = self.client.get(url, HTTP_ACCEPT_ENCODING="gzip")
-        self.assertEqual(resp["Content-Encoding"], "gzip")
-        self.assertIn("immutable", resp["Cache-Control"])
-        self.assertIn("--accent", self.client.get(url).content.decode())
-
-    def test_old_hash_still_serves_current_css_but_is_not_cached(self):
-        resp = self.client.get("/assets/app.deadbeef00.css")
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp["Cache-Control"], "no-cache")
 
 
 class ServerTimingTest(TestCase):

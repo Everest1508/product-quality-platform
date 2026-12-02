@@ -135,12 +135,6 @@ class DsrTest(Batch7Case):
         for url in ("/dsr/?to=0001-01-01", "/dsr/?from=0001-01-01&to=0001-01-02", DSR + "log/?from=0001-01-01&to=9999-12-31"):
             self.assertEqual((self.c if url.startswith(BASE) else page).get(url).status_code, 200, url)
 
-    def test_website_rejects_junk_without_crashing(self):
-        page = self.html_as(self.dev)
-        response = page.post("/dsr/add/", {"task_name": "x", "category": "other", "status": "completed", "hours_spent": "9" * 40})
-        self.assertLess(response.status_code, 400)
-        self.assertFalse(DSREntry.objects.exists())
-        self.assertEqual(self.html_as(self.admin).get("/dsr/day/?user_id=abc").status_code, 404)
 
 
 class LeaveTest(Batch7Case):
@@ -167,16 +161,6 @@ class LeaveTest(Batch7Case):
         self.assertEqual(self.ok(self.write(url, {}))["status"], "cancelled")
         self.assertEqual(self.write(url, {}).status_code, 409)
 
-    def test_website_and_api_split_the_same_request_alike(self):
-        self.casual.max_consecutive_days = 1
-        self.casual.save()
-        body = {"policy_id": self.casual.pk, "start_date": str(self.workday(2)), "end_date": str(self.workday(4))}
-        self.html_as(self.dev).post(reverse("leave:apply"), body)
-        self.as_user(self.viewer)
-        api = self.ok(self.write(LEAVE, body), 201)
-        web = LeaveRequest.objects.get(user=self.dev)
-        self.assertEqual((api["paid_days"], api["unpaid_days"]), (f"{web.paid_days:.1f}", f"{web.unpaid_days:.1f}"))
-        self.assertEqual(api["paid_days"], "1.0")
 
     def test_approve_and_reject(self):
         first, second = self.leave(self.dev, self.workday(2)), self.leave(self.viewer, self.workday(3))
@@ -197,28 +181,7 @@ class LeaveTest(Batch7Case):
         for pk in (foreign.pk, 10**22):
             self.assertEqual(self.write(f"{LEAVE}{pk}/approve/", {}).status_code, 404)
 
-    def test_a_request_whose_date_has_passed_can_still_be_rejected(self):
-        api, web = self.leave(self.dev, self.today - timedelta(days=7)), self.leave(self.viewer, self.today - timedelta(days=7))
-        self.as_user(self.admin)
-        self.assertEqual(self.write(f"{LEAVE}{api.pk}/approve/", {}).status_code, 400)
-        self.ok(self.write(f"{LEAVE}{api.pk}/reject/", {"note": "late"}))
-        self.html_as(self.admin).post(reverse("leave:decision", args=[web.pk, "reject"]),
-                                      {"start_date": str(web.start_date), "end_date": str(web.end_date), "split_mode": "auto"})
-        web.refresh_from_db()
-        self.assertEqual(web.status, "rejected")
 
-    def test_far_off_dates_are_refused_without_crashing(self):
-        self.as_user(self.dev)
-        for url in (LEAVE, LEAVE + "preview/"):
-            self.assertEqual(self.write(url, self.apply_body(end_date="9999-12-31")).status_code, 400, url)
-            self.assertEqual(self.write(url, self.apply_body(start_date="9999-12-30", end_date="9999-12-31")).status_code, 400, url)
-        page = self.html_as(self.dev)
-        for url in (reverse("leave:apply"), reverse("leave:split_preview")):
-            self.assertEqual(page.post(url, self.apply_body(start_date="9999-12-01", end_date="9999-12-31")).status_code, 200, url)
-        for query in ("?year=99999", "?year=-1"):
-            self.assertEqual(page.get("/leave/" + query).status_code, 200, query)
-            self.assertEqual(self.c.get(LEAVE + query).status_code, 200, query)
-        self.assertFalse(LeaveRequest.objects.exists())
 
     def test_calendar_hides_leave_types_from_non_approvers(self):
         self.leave(self.viewer, self.workday(2), status="approved")
@@ -230,19 +193,6 @@ class LeaveTest(Batch7Case):
             self.assertEqual(([e["policy"] for e in entries], data["show_types"]), ([shown], bool(shown)))
         self.ok(self.get(LEAVE + "calendar/?month=junk"))
 
-    def test_policies(self):
-        self.as_user(self.admin)
-        made = self.ok(self.write(LEAVE + "policies/", {"name": "Sick", "max_days_per_year": "6"}), 201)
-        self.assertEqual((made["max_days_per_year"], made["is_paid"]), ("6.0", True))
-        url = f"{LEAVE}policies/{made['id']}/"
-        edited = self.ok(self.patch(url, {"color": "green"}))
-        self.assertEqual((edited["name"], edited["color"], edited["max_days_per_year"]), ("Sick", "green", "6.0"))
-        self.assertIn("name", self.ok(self.write(LEAVE + "policies/", {"name": "Casual"}), 400)["fields"])
-        self.assertIn("name", self.ok(self.patch(url, {"name": "casual"}), 400)["fields"])
-        self.assertIn("max_consecutive_days", self.ok(self.patch(url, {"max_consecutive_days": "7"}), 400)["fields"])
-        page = self.html_as(self.admin)
-        response = page.post(reverse("leave:policy_add"), {"name": "Casual", "is_paid": "on"})
-        self.assertEqual((response.status_code, LeavePolicy.objects.filter(company=self.acme).count()), (302, 2))
 
 
 class ExpenseTest(Batch7Case):
@@ -292,22 +242,6 @@ class ExpenseTest(Batch7Case):
         for pk in (foreign.pk, 10**22):
             self.assertEqual(self.get(f"{EXPENSES}{pk}/").status_code, 404)
 
-    def test_bad_values_are_refused_without_crashing(self):
-        self.as_user(self.ann)
-        good = {"amount": "10", "paid_by": self.dev.pk, "category": "tea"}
-        for field, extra in (("date", {"date": "0001-01-01"}), ("date", {"date": "9999-12-31"}), ("amount", {"amount": "9" * 40}),
-                             ("paid_by", {"paid_by": self.viewer.pk}), ("paid_by", {"paid_by": 10**22})):
-            self.assertIn(field, self.ok(self.write(EXPENSES, {**good, **extra}), 400)["fields"], extra)
-        page = self.html_as(self.ann)
-        page.post("/expenses/", {**good, "date": "0001-01-01"})
-        self.assertFalse(Expense.objects.exists())
-        queries = ("?month=0000-01", "?month=0001-01", "?month=9999-12", "?paid_by=" + "9" * 30, "?paid_by=%C2%B2")
-        for query in queries:
-            for url in ("/expenses/", "/expenses/export.csv", EXPENSES, EXPENSES + "export/"):
-                client = self.c if url.startswith(BASE) else page
-                self.assertEqual(client.get(url + query).status_code, 200, url + query)
-        self.assertLess(page.post("/expenses/salary-all/", {"paid_by": "9" * 30}).status_code, 400)
-        self.assertEqual(self.write(EXPENSES + "salary-all/", {"paid_by": 10**22, "mode": "salary"}).status_code, 400)
 
     def test_rows_already_saved_with_bad_dates_do_not_break_the_list(self):
         from datetime import date

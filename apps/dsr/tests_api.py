@@ -173,12 +173,6 @@ class DSRApiRealTimeTest(DSRApiTest):
         self.assertTrue(row["touched"])
         self.assertEqual(len(row["events"]), 1)
 
-    def test_mcp_rows_show_a_pill_and_manual_rows_do_not(self):
-        self.post(task_name="From the MCP", source="git", source_id="crm:today")
-        DSREntry.objects.create(company=self.company, user=self.dev, date=self.today, task_name="By hand", hours_spent=1, is_auto_logged=False)
-        self.client.login(username="dev", password="pass1234")
-        body = self.client.get(reverse("dsr:dsr_sheet")).content.decode()
-        self.assertEqual(body.count("via MCP"), 1)
 
 
 class DSRHardeningTests(TestCase):
@@ -259,19 +253,4 @@ class DSRHardeningTests(TestCase):
         self.assertIsNone(ExternalAccessToken.validate(raw))
 
 
-class TokenProfileTests(TestCase):
-    setUp = DSRApiTest.setUp
 
-    def test_profile_lists_tokens_without_values_and_revoke_works(self):
-        tok, raw = ExternalAccessToken.create_token(self.dev, client_id="dsr-mcp")
-        _, other_raw = ExternalAccessToken.create_token(self.other, client_id="dsr-mcp")
-        self.client.force_login(self.dev)
-        page = self.client.get(reverse("accounts:profile"))
-        self.assertContains(page, "dsr-mcp")
-        self.assertNotContains(page, raw)
-        # Someone else's token is not found, not revoked.
-        theirs = ExternalAccessToken.objects.get(user=self.other)
-        self.assertEqual(self.client.post(reverse("accounts:token_revoke", args=[theirs.pk])).status_code, 404)
-        self.client.post(reverse("accounts:token_revoke", args=[tok.pk]))
-        self.assertIsNone(ExternalAccessToken.validate(raw))
-        self.assertIsNotNone(ExternalAccessToken.validate(other_raw))

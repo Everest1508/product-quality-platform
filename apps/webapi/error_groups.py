@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from apps.core.pagination import PAGE_SIZES, paginate
 from apps.errors import queries, service, trends
 from apps.errors.forms import ErrorCreateForm
-from apps.errors.views import linked_tickets
+from apps.errors.queries import linked_tickets
 from apps.ingestion.models import ErrorGroup
 from apps.notifications import reads
 from apps.products.access import accessible_error_groups, require_error_group_access

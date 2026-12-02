@@ -147,45 +147,9 @@ class PunchPanelTest(WeeklyOffBase):
         self.client.login(username="dev", password="pass1234")
         return self.client.get(reverse("attendance:my_attendance")).content.decode()
 
-    def test_the_idle_panel_drops_the_shift_rules_on_an_off_day(self):
-        self.today_off()
-        page = self.open_panel()
-        self.assertIn("Weekly off: no shift start, grace period, penalty or half day applies today.", page)
-        self.assertNotIn('x-text="lateNote.text"', page)
-        self.assertNotIn("A 8h 00m working day", page)
-        self.assertIn("Check in", page)  # still punchable
 
-    def test_the_idle_panel_keeps_them_on_a_working_day(self):
-        self.today_off(False)
-        page = self.open_panel()
-        self.assertIn('x-text="lateNote.text"', page)
-        self.assertIn("A 8h 00m working day", page)
-        self.assertNotIn("Weekly off: no shift start", page)
 
-    def test_a_short_day_is_not_called_short_on_an_off_day(self):
-        now = timezone.now()
-        AttendanceRecord.objects.create(
-            company=self.co, user=self.dev, date=timezone.localdate(),
-            check_in=now - timedelta(minutes=50), check_out=now - timedelta(minutes=5),
-        )
-        self.today_off()
-        page = self.open_panel()
-        self.assertIn("No target hours on a weekly off", page)
-        self.assertNotIn("short of the", page)
-        self.assertNotIn('punch-ontime">on time', page)
-        self.today_off(False)
-        self.assertIn("short of the", self.open_panel())
 
-    def test_the_running_counter_is_elapsed_time_not_a_countdown_on_an_off_day(self):
-        AttendanceRecord.objects.create(
-            company=self.co, user=self.dev, date=timezone.localdate(),
-            check_in=timezone.now() - timedelta(minutes=50),
-        )
-        self.today_off()
-        page = self.open_panel()
-        self.assertIn("Weekly off, check out whenever you finish", page)
-        self.assertNotIn("left in your day</span>", page)
-        self.assertNotIn("Full day done at", page)
 
     def test_the_punch_notification_has_no_shift_wording_on_an_off_day(self):
         from apps.attendance.service import punch_notification_body as body
@@ -204,79 +168,18 @@ class TeamPageTest(WeeklyOffBase):
         self.client.login(username="owner", password="pass1234")
         return self.client.get(reverse("attendance:team_attendance"))
 
-    def test_nobody_is_absent_on_a_weekly_off(self):
-        self.today_off()
-        page = self.team()
-        self.assertEqual(page.context["absent_count"], 0)
-        self.assertEqual({r["state"] for r in page.context["team"]}, {"off"})
-        self.assertContains(page, "Weekly off</span>")
-        self.assertNotContains(page, 'pill closed">Absent')
 
-    def test_the_same_people_are_absent_on_a_working_day(self):
-        self.today_off(False)
-        page = self.team()
-        self.assertEqual(page.context["absent_count"], 2)
-        self.assertContains(page, 'pill closed">Absent')
 
-    def test_someone_who_works_an_off_day_is_listed_as_present(self):
-        self.today_off()
-        self.record(timezone.localdate(), 14, 0, out=None)
-        page = self.team()
-        self.assertEqual(page.context["present_count"], 1)
-        self.assertEqual(page.context["absent_count"], 0)
 
-    def test_the_week_view_marks_the_header_of_an_off_day(self):
-        self.client.login(username="owner", password="pass1234")
-        week = self.client.get(reverse("attendance:team_attendance"), {"view": "week", "week": "2020-03-02"})
-        self.assertEqual([d["off"] for d in week.context["days"]], [False] * 5 + [True] * 2)
-        self.set_off(0)
-        week = self.client.get(reverse("attendance:team_attendance"), {"view": "week", "week": "2020-03-02"})
-        self.assertEqual([d["off"] for d in week.context["days"]], [True] + [False] * 6)
 
 
 class SettingScreenTest(WeeklyOffBase):
     url = property(lambda self: reverse("attendance:weekly_off"))
 
-    def test_the_team_page_offers_the_current_days(self):
-        self.client.login(username="owner", password="pass1234")
-        page = self.client.get(reverse("attendance:team_attendance"))
-        self.assertContains(page, "Weekly off: Sat, Sun")
-        self.assertContains(page, 'name="off_days" value="5" checked')
-        self.assertContains(page, 'name="off_days" value="6" checked')
-        self.assertNotContains(page, 'name="off_days" value="0" checked')
 
-    def test_an_owner_saves_the_days_and_is_told(self):
-        self.client.login(username="owner", password="pass1234")
-        res = self.client.post(self.url, {"off_days": ["4", "5"]}, follow=True)
-        self.assertEqual(weekly_off_for(self.co), {4, 5})
-        self.assertContains(res, 'id="toast-seed"')
-        self.assertContains(res, "Weekly off days saved: Friday, Saturday.")
-        log = ActivityLog.objects.get(company=self.co, event_type="weekly_off_changed")
-        self.assertEqual((log.actor, log.metadata), (self.owner, {"days": [4, 5]}))
 
-    def test_clearing_every_box_means_a_seven_day_week(self):
-        self.client.login(username="owner", password="pass1234")
-        res = self.client.post(self.url, {}, follow=True)
-        self.assertEqual(weekly_off_for(self.co), frozenset())
-        self.assertContains(res, "every day of the week is a working day")
 
-    def test_bad_input_is_refused_and_nothing_changes(self):
-        self.client.login(username="owner", password="pass1234")
-        for data, message in (
-            ({"off_days": [str(n) for n in range(7)]}, "Leave at least one working day."),
-            ({"off_days": ["9"]}, "Pick weekdays from the list."),
-        ):
-            with self.subTest(data=data):
-                res = self.client.post(self.url, data, follow=True)
-                self.assertContains(res, message)
-                self.assertEqual(weekly_off_for(self.co), {5, 6})
 
-    def test_only_owners_and_admins_can_change_it(self):
-        self.client.login(username="dev", password="pass1234")
-        self.assertEqual(self.client.post(self.url, {"off_days": ["0"]}).status_code, 403)
-        self.assertEqual(weekly_off_for(self.co), {5, 6})
-        self.client.logout()
-        self.assertEqual(self.client.post(self.url, {"off_days": ["0"]}).status_code, 302)  # sent to sign in
 
 
 class RemindersAndStreakTest(WeeklyOffBase):

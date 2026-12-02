@@ -10,6 +10,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [2.1.0] "Lyrebird" — 2026-12-01 · this server is now only the engine behind the new web app
+
+> In short: The old website pages are gone from this server, and anyone who opens an old address now sees a page that points to the new CRM.
+
+### New
+
+- **Old addresses show a moved page.** It sends people to the new CRM at the same page they asked for, after a short countdown.
+
+### Better
+
+- **The server is lighter.** It now answers the new web app, the mobile and server tools, and the admin area, and nothing else.
+
+### Fixed
+
+- **Survey links are no longer given out.** The public answer page lived on the old website, so surveys show no share link until it is rebuilt.
+
 ## [2.0.0] "Killdeer" — 2026-11-30 · a whole new web app for the CRM
 
 > In short: The CRM has a new web app, built from the ground up, and this server is ready for it to run at crm.beforthtech.com.

@@ -701,7 +701,7 @@ def announce_request(leave):
         kind=Notification.Kind.LEAVE_REQUEST,
         title=f"{who} asked for {leave.policy.name} leave",
         body=body,
-        url=reverse("leave:approvals"),
+        url="/leave/approvals/",
         actor=leave.user,
     )
 
@@ -751,7 +751,7 @@ def _after_decision(leave, actor, event, verb):
         kind=Notification.Kind.LEAVE_DECISION,
         title=f"Your {leave.policy.name} leave was {verb}",
         body=(leave.decision_note or f"{leave.span_label} · {leave.days_label}")[:200],
-        url=reverse("leave:my_leave"),
+        url="/leave/",
         actor=actor,
     )
     _log(
