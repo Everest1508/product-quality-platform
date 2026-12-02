@@ -564,3 +564,22 @@ class ServerTimingTest(TestCase):
     def test_pages_report_server_and_database_time(self):
         header = self.client.get("/login/")["Server-Timing"]
         self.assertRegex(header, r'^app;dur=\d+, db;dur=\d+;desc="\d+ queries"$')
+
+
+class MovedPageTest(TestCase):
+    """Old website addresses land on a page that links to the same screen in the new app, or to its Home."""
+
+    def link(self, path):
+        import re
+        html = self.client.get(path).content.decode()
+        return re.search(r'id="go" href="([^"]*)"', html).group(1)
+
+    def test_known_pages_map_to_the_new_app(self):
+        base = "https://crm.beforthtech.com"
+        self.assertEqual(self.link("/tickets/12/"), f"{base}/tickets/12")
+        self.assertEqual(self.link("/leave/calendar/"), f"{base}/leave/calendar")
+
+    def test_unknown_pages_and_the_old_home_open_the_app_itself(self):
+        base = "https://crm.beforthtech.com"
+        self.assertEqual(self.link("/dashboards/"), base)
+        self.assertEqual(self.link("/nothing/here/"), base)

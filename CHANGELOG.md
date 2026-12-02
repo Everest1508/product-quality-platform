@@ -10,6 +10,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [2.1.1] "Mourning" — 2026-12-02 · old addresses open the right page in the new app
+
+> In short: An old link now takes you to the same page in the new CRM, and the moved page has a new animated look.
+
+### Better
+
+- **Old links open the matching page.** A bookmark to a ticket, leave or attendance page opens that page in the new CRM instead of a page that does not exist.
+- **The moved page is animated.** A truck carries boxes from the old building to the new one, and the new building lights up.
+
 ## [2.1.0] "Lyrebird" — 2026-12-01 · this server is now only the engine behind the new web app
 
 > In short: The old website pages are gone from this server, and anyone who opens an old address now sees a page that points to the new CRM.
