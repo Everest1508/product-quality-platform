@@ -8,141 +8,85 @@
 <title>The CRM has a new address</title>
 <style>
 :root{
-  --bg:#f6f7f9;--ink:#0c1424;--muted:#546179;--line:#cdd4e0;
-  --brand:#1d6fb8;--on-brand:#fff;
-  --board:#0b1220;--flap:#151f31;--glyph:#f2f5fa;--dim:#6f7d96;--go:#5fd0a0;
+  --bg:#f6f8fb;--card:#fff;--ink:#0f1a2b;--muted:#5b6b82;--line:#dbe2ec;
+  --brand:#1d6fb8;--on-brand:#fff;--soft:#e8f1fa;--ok:#1f8f5f;
   --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
   --sans:"DM Sans","Avenir Next","Segoe UI",system-ui,sans-serif;
 }
 @media (prefers-color-scheme:dark){
-  :root{--bg:#070b13;--ink:#eef2f8;--muted:#9aa6bb;--line:#26324a;--brand:#4b9be0;--on-brand:#06101e;--board:#0f1828;--flap:#18233a}
+  :root{--bg:#0b111b;--card:#121a27;--ink:#eef2f8;--muted:#98a5ba;--line:#243148;--brand:#4b9be0;--on-brand:#06101e;--soft:#16263a;--ok:#4cc58f}
 }
 *{box-sizing:border-box;margin:0}
-html{height:100%}
-body{min-height:100%;display:grid;place-items:center;padding:clamp(20px,5vw,56px);background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
-main{width:min(100%,980px);display:grid;gap:clamp(28px,5vw,48px)}
-.eyebrow{font:600 12px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
-h1{margin-top:16px;font-size:clamp(40px,8vw,84px);line-height:.98;letter-spacing:-.04em;font-weight:700}
-.lede{margin-top:16px;max-width:42ch;font-size:clamp(16px,2vw,19px);color:var(--muted)}
-.lede b{color:var(--ink);font-weight:600}
-
-/* The departures board: the old address is on the first row, and the new one flips into place letter by letter. */
-.board{background:var(--board);border-radius:18px;padding:clamp(16px,3vw,28px);display:grid;gap:clamp(12px,2vw,18px);box-shadow:0 30px 60px -34px rgba(0,0,0,.55)}
-.row{display:grid;grid-template-columns:1fr;gap:8px}
-@media (min-width:640px){.row{grid-template-columns:auto 1fr;align-items:center;gap:20px}}
-.tag{font:600 10px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--dim);width:clamp(34px,6vw,56px)}
-.flaps{display:flex;gap:3px;min-width:0;container-type:inline-size}
-.cell{--w:min(34px,calc((100cqw - (var(--n,19) - 1) * 3px) / var(--n,19)));flex:none;position:relative;display:grid;place-items:center;width:var(--w);height:calc(var(--w)*1.45);border-radius:4px;background:var(--flap);color:var(--glyph);font:600 calc(var(--w)*.95)/1 var(--mono);overflow:hidden}
-.cell::after{content:"";position:absolute;inset:50% 0 auto;height:1px;background:rgba(0,0,0,.3)}
-.cell.tick{animation:flip .06s linear}
-@keyframes flip{0%{transform:scaleY(.15)}100%{transform:scaleY(1)}}
-.was .cell{color:var(--dim);opacity:.85}
-.now .cell.done{color:var(--glyph)}
-.status .cell{--w:min(22px,calc((100cqw - (var(--n,19) - 1) * 3px) / var(--n,19)))}
-.status .cell.go{color:var(--go)}
-.plain{font:600 clamp(16px,4vw,28px)/1.3 var(--mono);color:var(--glyph);overflow-wrap:anywhere}
-
-.go{display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px}
-.btn{display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 26px;border-radius:12px;background:var(--brand);color:var(--on-brand);font-weight:650;font-size:17px;text-decoration:none;transition:transform .15s ease,box-shadow .15s ease}
-.btn:hover{transform:translateY(-1px);box-shadow:0 10px 24px -10px var(--brand)}
-.btn:active{transform:none}
-.btn svg{width:18px;height:18px;transition:transform .2s ease}
-.btn:hover svg{transform:translateX(3px)}
-a:focus-visible,button:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
-.stay{font:inherit;color:var(--muted);background:none;border:0;padding:6px 2px;cursor:pointer;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line)}
+body{min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+main{width:min(100%,520px);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(24px,5vw,40px);display:grid;gap:24px;box-shadow:0 24px 60px -36px rgba(15,26,43,.35)}
+.mark{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--soft);color:var(--brand)}
+.mark svg{width:22px;height:22px}
+h1{font-size:clamp(28px,6vw,36px);line-height:1.1;letter-spacing:-.02em;font-weight:700}
+.lede{margin-top:8px;color:var(--muted)}
+.bar{display:grid;gap:8px}
+.url{display:flex;align-items:center;gap:10px;min-width:0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font:500 14px var(--mono)}
+.url svg{flex:none;width:16px;height:16px}
+.url span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.old{color:var(--muted)}
+.old span{text-decoration:line-through;text-decoration-color:var(--muted)}
+.new{border-color:var(--brand);background:var(--soft);color:var(--ink)}
+.new svg{color:var(--ok)}
+.go{display:grid;gap:12px}
+.btn{display:flex;justify-content:center;align-items:center;gap:10px;min-height:52px;border-radius:12px;background:var(--brand);color:var(--on-brand);font-weight:650;font-size:16px;text-decoration:none;transition:transform .15s ease}
+.btn:hover{transform:translateY(-1px)}
+.btn svg{width:18px;height:18px}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;font-size:14px;color:var(--muted)}
+.stay{font:inherit;color:var(--muted);background:none;border:0;padding:6px 0;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
 .stay:hover{color:var(--ink)}
-.asked{font-size:14px;color:var(--muted)}
-.asked code{font:500 13px var(--mono);color:var(--ink);padding:2px 7px;border-radius:6px;border:1px solid var(--line);overflow-wrap:anywhere}
-.note{font-size:14px;color:var(--muted)}
-@media (prefers-reduced-motion:reduce){.cell.tick{animation:none}.btn,.btn svg{transition:none}}
+.track{height:3px;border-radius:3px;background:var(--line);overflow:hidden}
+.track i{display:block;height:100%;width:100%;background:var(--brand);transform-origin:left;animation:run 9s linear forwards}
+@keyframes run{to{transform:scaleX(0)}}
+.asked{font-size:13px;color:var(--muted)}
+.asked code{font:500 12px var(--mono);color:var(--ink);padding:2px 6px;border-radius:6px;border:1px solid var(--line);overflow-wrap:anywhere}
+a:focus-visible,button:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){.track i{animation:none}.btn{transition:none}}
 </style>
 </head>
 <body>
 <main>
   <header>
-    <p class="eyebrow">Beforth CRM</p>
-    <h1>We moved.</h1>
-    <p class="lede">Same account, same data. Open <b>{{ host }}</b> and sign in as you always do.</p>
+    <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+    <h1 style="margin-top:20px">We have a new address</h1>
+    <p class="lede">Same account, same data. Open the new address and sign in as you always do.</p>
   </header>
 
-  <section class="board" aria-label="Old address and new address">
-    <div class="row was"><span class="tag">Was</span><div class="flaps" data-text="crm.beforth.in" data-dim><span class="plain">crm.beforth.in</span></div></div>
-    <div class="row now"><span class="tag">Now</span><div class="flaps" data-text="{{ host }}" data-land><span class="plain">{{ host }}</span></div></div>
-    <div class="row status"><span class="tag">Status</span><div class="flaps" id="status" data-text="moved" role="status" aria-live="polite"><span class="plain">Moved</span></div></div>
-  </section>
+  <div class="bar" aria-label="Old address and new address">
+    <p class="url old"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>crm.beforth.in</span></p>
+    <p class="url new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>{{ host }}</span></p>
+  </div>
 
   <div class="go">
     <a class="btn" id="go" href="{{ target }}">
       Open the new CRM
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
     </a>
-    <button class="stay" id="stay" type="button" hidden>Stay on this page</button>
+    <div class="track" id="track" aria-hidden="true"><i></i></div>
+    <div class="row">
+      <span id="status" role="status" aria-live="polite">Opening in 9 seconds</span>
+      <button class="stay" id="stay" type="button">Stay on this page</button>
+    </div>
     {% if asked_for %}<p class="asked">Opens <code>{{ asked_for }}</code> on the new address.</p>{% endif %}
   </div>
-  <p class="note">Please update your bookmarks. This page stays here for anyone who still uses the old address.</p>
 </main>
 <script>
 (function () {
-  var still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var SET = 'abcdefghijklmnopqrstuvwxyz0123456789.-';
-  function cells(box, text) {
-    box.textContent = '';
-    return text.split('').map(function (ch) {
-      var c = document.createElement('span'); c.className = 'cell'; c.textContent = ch === ' ' ? ' ' : ch;
-      c.setAttribute('aria-hidden', 'true'); box.appendChild(c); return c;
-    });
-  }
-  // One cell flips through random characters, then lands on the real one.
-  function land(cell, ch, after, flips, done) {
-    setTimeout(function () {
-      var n = 0;
-      (function step() {
-        if (n++ >= flips) { cell.textContent = ch === ' ' ? ' ' : ch; cell.classList.add('done'); if (done) done(cell); return; }
-        cell.textContent = SET.charAt(Math.floor(Math.random() * SET.length));
-        cell.classList.remove('tick'); void cell.offsetWidth; cell.classList.add('tick');
-        setTimeout(step, 55);
-      })();
-    }, after);
-  }
-  function set(box, text, opts) {
-    opts = opts || {};
-    var label = text, list = cells(box, text);
-    box.setAttribute('aria-label', label);
-    if (still || opts.instant) { list.forEach(function (c, i) { c.textContent = text.charAt(i) === ' ' ? ' ' : text.charAt(i); c.classList.add('done'); }); }
-    else list.forEach(function (c, i) { land(c, text.charAt(i), (opts.delay || 0) + i * 45, 5 + (i % 6), null); });
-    if (opts.go) list.forEach(function (c) { c.classList.add('go'); });
-    return list;
-  }
-  var was = document.querySelector('[data-dim]'), now = document.querySelector('[data-land]'), st = document.getElementById('status');
-  document.querySelector('.board').style.setProperty('--n', Math.max(now.dataset.text.length, 14));
-  set(was, was.dataset.text, { instant: true });
-  set(now, now.dataset.text, { delay: 350 });
-  var total = 9, left = total;
-  var shown = '';
-  function say(text, go) {
-    // Only the characters that changed flip, so a countdown ticks like a real board.
-    if (text === shown) return; var old = shown; shown = text;
-    var list = st.children.length && st.firstChild.className === 'cell' ? [].slice.call(st.children) : null;
-    if (!list || list.length !== text.length) { set(st, text, { delay: 900, go: go }); return; }
-    list.forEach(function (c, i) { if (old.charAt(i) !== text.charAt(i)) land(c, text.charAt(i), 0, 3, null); c.classList.toggle('go', !!go); });
-  }
-  var go = document.getElementById('go'), stay = document.getElementById('stay'), timer;
-  function pad(n) { return (n < 10 ? '0' : '') + n; }
-  setTimeout(function () { say('moved', true); }, 0);
-  var startAt = still ? 0 : 2200;
-  setTimeout(function () {
-    if (!go) return;
-    stay.hidden = false;
-    say('opening in ' + pad(left) + 's', true);
-    timer = setInterval(function () {
-      left -= 1;
-      if (left <= 0) { clearInterval(timer); window.location.href = go.href; return; }
-      say('opening in ' + pad(left) + 's', true);
-    }, 1000);
-  }, startAt);
-  stay.addEventListener('click', function () { clearInterval(timer); stay.hidden = true; shown = ''; set(st, 'moved', { instant: true, go: true }); shown = 'moved'; });
+  var go = document.getElementById('go'), stay = document.getElementById('stay'), status = document.getElementById('status'), track = document.getElementById('track');
+  var left = 9, timer;
+  function say() { status.textContent = left === 1 ? 'Opening in 1 second' : 'Opening in ' + left + ' seconds'; }
+  timer = setInterval(function () {
+    left -= 1;
+    if (left <= 0) { clearInterval(timer); window.location.href = go.href; return; }
+    say();
+  }, 1000);
+  stay.addEventListener('click', function () {
+    clearInterval(timer); track.hidden = true; stay.hidden = true; status.textContent = 'Staying here. Open the new CRM when you are ready.';
+  });
 })();
 </script>
-<noscript><style>.plain{display:block}</style></noscript>
 </body>
 </html>

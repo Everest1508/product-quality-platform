@@ -14,6 +14,10 @@ New, Better, Fixed and Security lists. Older releases are below the newest.
 
 > In short: A correction can now cancel a check-out for someone who is still working, and your day counts again from the original check-in.
 
+### Better
+
+- **The moved page is simpler.** The old address is struck through, the new one is shown below it, and one button opens the new CRM after a short countdown.
+
 ### New
 
 - **You can say you are still working.** A correction can ask to remove today's check-out. Once an owner or admin approves it, the day is open again and your hours are counted when you really check out.
