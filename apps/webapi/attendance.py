@@ -98,6 +98,7 @@ class CorrectionSerializer(serializers.Serializer):
     date = serializers.DateField()
     requested_check_in = serializers.DateTimeField(allow_null=True)
     requested_check_out = serializers.DateTimeField(allow_null=True)
+    clear_check_out = serializers.BooleanField(help_text="True when the person is still working and wants the check-out removed.")
     original_check_in = serializers.DateTimeField(allow_null=True)
     original_check_out = serializers.DateTimeField(allow_null=True)
     reason = serializers.CharField()
@@ -256,6 +257,7 @@ class CorrectionCreateSerializer(serializers.Serializer):
     check_in = serializers.CharField(required=False, default="", allow_blank=True, help_text="HH:MM")
     check_out = serializers.CharField(required=False, default="", allow_blank=True, help_text="HH:MM")
     out_next_day = serializers.BooleanField(required=False, default=False)
+    clear_check_out = serializers.BooleanField(required=False, default=False, help_text="Still working: remove the check-out once approved.")
     reason = serializers.CharField(required=False, default="", allow_blank=True)
 
 
@@ -509,7 +511,8 @@ class CorrectionListView(CompanyAPIView):
         try:
             row = corrections.request_correction(
                 request.user, request.company, day, corrections.build_datetime(day, data["check_in"]),
-                corrections.build_datetime(day, data["check_out"], next_day=data["out_next_day"]), data["reason"])
+                corrections.build_datetime(day, data["check_out"], next_day=data["out_next_day"]), data["reason"],
+                clear_check_out=data["clear_check_out"])
         except corrections.CorrectionError as exc:
             raise ApiError("invalid", str(exc), 400)
         return _correction_response(request, row.pk, status=201)

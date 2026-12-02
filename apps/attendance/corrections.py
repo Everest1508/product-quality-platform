@@ -70,7 +70,7 @@ def can_decide(approver, correction):
     return not others.exists()
 
 
-def request_correction(user, company, day, check_in, check_out, reason):
+def request_correction(user, company, day, check_in, check_out, reason, clear_check_out=False):
     reason = (reason or "").strip()
     today = timezone.localdate()
     if day > today:
@@ -81,15 +81,19 @@ def request_correction(user, company, day, check_in, check_out, reason):
         raise CorrectionError("Say why the times are wrong.")
     if len(reason) > 500:
         raise CorrectionError("Keep the reason under 500 characters.")
-    if check_in is None and check_out is None:
+    if clear_check_out:
+        check_out = None
+    elif check_in is None and check_out is None:
         raise CorrectionError("Enter a check-in time, a check-out time, or both.")
 
     record = AttendanceRecord.objects.filter(company=company, user=user, date=day).first()
+    if clear_check_out and (record is None or record.check_out is None):
+        raise CorrectionError("That day has no check-out to cancel.")
     if (record is None or record.check_in is None) and check_in is None:
         raise CorrectionError("That day has no check-in, so a check-in time is needed.")
 
     final_in = check_in or (record.check_in if record else None)
-    final_out = check_out or (record.check_out if record else None)
+    final_out = None if clear_check_out else (check_out or (record.check_out if record else None))
     problem = service.punch_problem(day, check_in, check_out)
     if problem:
         raise CorrectionError(problem)
@@ -108,6 +112,7 @@ def request_correction(user, company, day, check_in, check_out, reason):
         record=record,
         requested_check_in=check_in,
         requested_check_out=check_out,
+        clear_check_out=clear_check_out,
         original_check_in=record.check_in if record else None,
         original_check_out=record.check_out if record else None,
         reason=reason,
@@ -153,7 +158,7 @@ def decide(correction_id, approver, approve, note=""):
     if approve:
         record = AttendanceRecord.objects.filter(company=company, user=user, date=day).first()
         final_in = correction.requested_check_in or (record.check_in if record else None)
-        final_out = correction.requested_check_out or (record.check_out if record else None)
+        final_out = None if correction.clear_check_out else (correction.requested_check_out or (record.check_out if record else None))
         # Checked again now: the record may have changed since the request.
         problem = service.punch_problem(day, correction.requested_check_in, correction.requested_check_out)
         if problem:

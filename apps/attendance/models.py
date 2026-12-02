@@ -351,6 +351,8 @@ class AttendanceCorrection(TenantScopedModel):
     # Either may be empty: only the times given are changed.
     requested_check_in = models.DateTimeField(null=True, blank=True)
     requested_check_out = models.DateTimeField(null=True, blank=True)
+    # True: the person is still working, so approving removes the check-out and the day is open again.
+    clear_check_out = models.BooleanField(default=False)
     # What the day looked like when it was asked, so the queue can show before and after
     # even after the record has changed.
     original_check_in = models.DateTimeField(null=True, blank=True)

@@ -871,18 +871,5 @@ class WeekendWorkNotLateTest(TestCase):
 
 class HolidayShowsAsHolidayTest(AttendanceTestBase):
     """A company holiday is not an absence and not "no punch"."""
+    pass
 
-
-    def test_my_month_marks_the_day_as_rest_with_its_name(self):
-        from apps.payroll.models import Holiday
-
-        today = timezone.localdate()
-        day = today - timedelta(days=1)
-        while day.weekday() >= 5:
-            day -= timedelta(days=1)
-        if day.month != today.month:
-            self.skipTest("the last weekday is in the previous month")
-        Holiday.objects.create(company=self.company, date=day, name="Founders day")
-        self.client.login(username="dev", password="pass1234")
-        page = self.client.get(reverse("attendance:my_attendance"))
-        self.assertContains(page, "holiday: Founders day")

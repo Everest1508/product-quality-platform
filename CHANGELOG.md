@@ -10,6 +10,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [2.2.0] "Partridge" — 2026-12-02 · a check-out made by mistake can be undone
+
+> In short: A correction can now cancel a check-out for someone who is still working, and your day counts again from the original check-in.
+
+### New
+
+- **You can say you are still working.** A correction can ask to remove today's check-out. Once an owner or admin approves it, the day is open again and your hours are counted when you really check out.
+
 ## [2.1.2] "Oystercatcher" — 2026-12-02 · the moved page is now a departures board
 
 > In short: The page old addresses show now looks like a departures board, with the new address flipping into place.

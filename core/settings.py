@@ -160,7 +160,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # tags in this repo, so `git describe` yields only a commit hash, which is not
 # something to show a user. Bump this when cutting a release, and start a new
 # "## [Unreleased]" block in CHANGELOG.md above the one you just closed.
-APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "2.1.2")
+APP_VERSION = os.environ.get("DJANGO_APP_VERSION", "2.2.0")
 # Where the CRM now lives. Old website addresses on this server show a "moved" page that points here.
 NEW_APP_URL = os.environ.get("NEW_APP_URL", "https://crm.beforthtech.com")
 # CardSnap cloud backup: days erased cards wait before purge_cardsnap_cards removes them; the consent text version
