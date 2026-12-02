@@ -10,6 +10,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [2.1.2] "Oystercatcher" — 2026-12-02 · the moved page is now a departures board
+
+> In short: The page old addresses show now looks like a departures board, with the new address flipping into place.
+
+### Better
+
+- **The moved page is a departures board.** The old address sits on one row, the new address flips into place letter by letter, and a status line counts down before it opens the new CRM.
+
 ## [2.1.1] "Mourning" — 2026-12-02 · old addresses open the right page in the new app
 
 > In short: An old link now takes you to the same page in the new CRM, and the moved page has a new animated look.
