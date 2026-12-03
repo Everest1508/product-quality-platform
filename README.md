@@ -1,211 +1,97 @@
-<div align="center">
+<p align="center">
+  <img src="docs/hero.svg" width="100%" alt="PQ Platform backend: the API behind tickets, errors, projects and the team's day">
+</p>
 
-# ⚡ PQ Platform (Product Quality & Reliability)
+<p align="center">
+  <img src="https://img.shields.io/badge/Django-6-092E20?style=for-the-badge&logo=django&logoColor=white" alt="Django 6">
+  <img src="https://img.shields.io/badge/DRF-API-A30000?style=for-the-badge" alt="Django REST Framework">
+  <img src="https://img.shields.io/badge/Channels-Daphne-0C4B33?style=for-the-badge" alt="Channels and Daphne">
+  <img src="https://img.shields.io/badge/SQLite%20%7C%20PostgreSQL-336791?style=for-the-badge&logo=postgresql&logoColor=white" alt="SQLite or PostgreSQL">
+  <img src="https://img.shields.io/badge/Docker-ready-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker ready">
+</p>
 
-### *The Unified Developer Workspace for Error Tracking, Issue Management, Automated DSR Timesheets & Customer Operations.*
+<p align="center">
+  <a href="#-what-it-is">What it is</a> ·
+  <a href="#-how-it-fits-together">How it fits</a> ·
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-who-is-online">Who is online</a> ·
+  <a href="#-ingestion-api-reference">Ingestion API</a> ·
+  <a href="#-documentation">Docs</a>
+</p>
 
-[![Django](https://img.shields.io/badge/Django-6.0-092E20?style=for-the-badge&logo=django&logoColor=white)](https://www.djangoproject.com/)
-[![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![HTMX](https://img.shields.io/badge/HTMX-2-3366CC?style=for-the-badge)](https://htmx.org/)
-[![Alpine](https://img.shields.io/badge/Alpine.js-3-8BC0D0?style=for-the-badge&logo=alpinedotjs&logoColor=black)](https://alpinejs.dev/)
-[![REST API](https://img.shields.io/badge/DRF-3.17-red?style=for-the-badge)](https://www.django-rest-framework.org/)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
+# ⚡ PQ Platform: backend
 
-<br />
+> **Since 2.1.0 this server is API only.** The old Django pages are gone (the last version is on branch `backup/html-ui`). The web app is a separate React repository, [product-quality-platform-fe](https://github.com/RandomKid24/product-quality-platform-fe). Every other address shows a small "we moved" page that points to `NEW_APP_URL`.
 
-**PQ Platform** bridges the chasm between production telemetry, sprint execution, customer feedback, and engineering accountability. Instead of paying for and juggling five disconnected SaaS tools (Sentry, Linear, Toggl, Zendesk, and Zapier), PQ Platform consolidates the entire developer feedback loop into a single, cohesive, blazing-fast workspace.
+## 🌟 What it is
 
-[Key Features](#-key-features) • [System Architecture](#-system-architecture) • [Quickstart Guide](#-quickstart-guide) • [Run it](docs/running-the-project.md) • [Docs](#-documentation) • [Demo Personas](#-demo-accounts--personas) • [API Reference](#-ingestion-api-reference) • [Design Philosophy](#-tech-stack--design-philosophy)
+One workspace for the whole team, with one set of rules for who may see what:
 
-</div>
+| | |
+| --- | --- |
+| 🎯 **Tickets** | Boards and lists, assignees, comments, keys like `AUM-014` |
+| 💥 **Errors** | SDK captures dedupe into error groups. Rules turn noisy ones into tickets |
+| ⏱️ **DSR** | Resolving a ticket logs the time into the daily status report |
+| 💬 **Customer success** | Surveys, CSAT and NPS, feedback that becomes tickets |
+| 🕒 **People** | Attendance, leave with paid and unpaid splits, payroll cycles and payslips |
+| 🧭 **Projects and products** | Versions, milestones, API keys, access per person |
+| 🔔 **Alerts** | In-app notifications, web push, Discord, reminders |
+| 👥 **Who is online** | A light heartbeat, see [below](#-who-is-online) |
 
----
+Two layers guard every request: **company isolation** (a person only sees their company) and **per-product access** (inside a company, only the products they were given).
 
-## 🌟 Why PQ Platform?
-
-Engineering organizations frequently suffer from **context fragmentation**:
-1. **Telemetry is trapped in silos:** Application errors trigger alerts in error monitoring tools that never get triaged into engineering sprint boards.
-2. **Timesheets and DSRs are despised:** Engineers waste Friday afternoons manually guessing how many hours they spent on bug fixes, leading to inaccurate Daily Status Reports.
-3. **Customer feedback gets lost:** Support tickets in CS tools don't link back to specific products or underlying error occurrences.
-4. **Slow, inconsistent interfaces:** Five tools means five different designs. PQ Platform is one app with one component set, a dark theme, and keyboard shortcuts everywhere.
-
-**PQ Platform solves this with one integrated workspace:**
-- 💥 **Automated Incident-to-Ticket Flow:** Errors captured via SDK deduplicate into Error Groups. When error frequency exceeds threshold rules, the platform automatically files prioritized engineering tickets.
-- ⏱️ **Zero-Friction DSR Timesheets:** When an engineer resolves a ticket, the platform automatically logs the elapsed duration into their Daily Status Report (DSR) spreadsheet.
-- 💬 **Customer Success Operations:** Triage CSAT/NPS survey responses and bug reports directly into backlog items.
-- 🧑‍💼 **People Operations:** Attendance with lateness rules, leave with paid/unpaid splitting and approvals, and payroll cycles that turn both into payslips.
-- ⚡ **Plain server-rendered Django, with a polished interface:** **Django 6** renders every page; **HTMX** and **Alpine.js** make it feel instant; hand-written CSS gives one consistent look with a light and a dark theme. No JavaScript build step.
-
----
-
-## 🏗️ System Architecture
+## 🧩 How it fits together
 
 ```mermaid
-flowchart TD
-    subgraph Clients["External Ingestion Clients"]
-        WebSDK["Web / Backend SDKs"]
-        MobileSDK["Mobile Clients"]
-        FeedbackWidget["Customer Feedback Widgets"]
+flowchart LR
+    subgraph Clients
+      W["React web app<br/>/api/web/v1"]
+      S["SDKs<br/>/api/v1 (API key)"]
+      O["Serop desktop app<br/>/api/serop, /ws/inbox/"]
     end
-
-    subgraph IngestionLayer["Ingestion API (/api/v1/)"]
-        APIAuth["Bearer Token Auth (APIKey)"]
-        ErrCapture["/api/v1/errors/capture/"]
-        FeedCapture["/api/v1/feedback/"]
-        TickCapture["/api/v1/tickets/"]
-    end
-
-    subgraph CoreEngine["PQ Platform Core"]
-        ErrDedupe["SHA-256 Error Fingerprinting"]
-        RuleEngine["Automation Rule Engine (evaluate_rules)"]
-        TicketBoard["Kanban & List Ticket Boards"]
-        DSRService["Automated DSR Timesheet Service"]
-        CSHub["Customer Success Hub"]
-        AuditLog["Activity & Audit Log Stream"]
-    end
-
-    subgraph Integrations["Notifications & Delivery"]
-        DiscordWebhook["Discord Webhooks (@mention support)"]
-        StandupExport["Slack / Teams Standup Formatter"]
-    end
-
-    WebSDK -->|POST Error| ErrCapture
-    MobileSDK -->|POST Error| ErrCapture
-    FeedbackWidget -->|POST CSAT/NPS| FeedCapture
-
-    ErrCapture --> APIAuth --> ErrDedupe
-    FeedCapture --> APIAuth --> CSHub
-    TickCapture --> APIAuth --> TicketBoard
-
-    ErrDedupe -->|Threshold Triggers| RuleEngine
-    RuleEngine -->|Auto-Generated Ticket| TicketBoard
-
-    TicketBoard -->|Ticket Resolved / Closed| DSRService
-    TicketBoard -->|State Changes| DiscordWebhook
-    TicketBoard -->|State Changes| AuditLog
-
-    DSRService -->|One-Click Export| StandupExport
+    N["nginx<br/>HTTPS"] --> D["Daphne (ASGI)<br/>Django 6 + DRF + Channels"]
+    W --> N
+    S --> N
+    O --> N
+    D --> DB[("SQLite or<br/>PostgreSQL")]
+    D -. "more than one process" .-> R[("Redis<br/>channel layer")]
+    C["cron<br/>send_reminders, evaluate_rules"] --> D
 ```
 
----
+| Address | Who uses it | Sign-in |
+| --- | --- | --- |
+| `/api/web/v1/` | The React app | Session cookie and CSRF token |
+| `/api/v1/` | Your apps, through the SDKs | Per-product API key (`Authorization: Bearer`) |
+| `/api/serop/`, `/ws/inbox/` | Server Operator desktop app | Bearer token |
+| `/ws/presence/` | Optional live socket (the app uses the heartbeat instead) | Session cookie |
+| `/admin/` | Django admin | Staff login |
 
-## ✨ Key Features
-
-### 1. 🎯 Linear-Style Ticket Tracking & Kanban
-- **Flexible Views:** Seamless toggle between interactive **Kanban Board** and high-density **List View** with preserved search and filter parameters.
-- **Instant Filtering:** Filter by status, priority, assignee, type, and search keyword; the filters live in the URL so a view can be shared.
-- **Drag or Keyboard:** Drag cards between columns, move them with Alt + arrow keys, or use the Move menu on touch screens.
-- **Full Lifecycle Support:** Manage tickets from `Backlog` ➔ `Todo` ➔ `In Progress` ➔ `In Review` ➔ `Resolved` ➔ `Closed`.
-
-### 2. ⚡ Telemetry & Error Tracking (Sentry-Alternative)
-- **High-Throughput Ingestion:** DRF-powered `/api/v1/errors/capture/` endpoint designed for SDKs.
-- **SHA-256 Fingerprinting:** Intelligent clustering of exceptions into distinct `ErrorGroup` records with occurrence counts and timestamps.
-- **1-Click Ticket Escalation:** Convert any production error directly into an assigned engineering ticket with attached stack traces.
-- **Triage Actions:** Resolve or ignore errors directly from the dashboard or error detail views.
-
-### 3. 📊 Automated DSR (Daily Status Report) & Timesheets
-- **A table of everything submitted:** Today and history in one grid grouped by day (date, task, project, category, time, status), with range and person filters, search, edit and delete in place, and an **Export CSV** button.
-- **Automatic Duration Tracking:** Resolving or closing a ticket logs an `Auto` DSR entry for assignees showing when the ticket was created and completed, with hours capped at one working day. `manage.py fix_dsr_hours` repairs older rows.
-- **One-click catch-up:** A banner lists tickets you worked on today that are not in your DSR and adds them all at suggested hours.
-- **Daily Target Progress:** Dynamic visual progress meter tracking completion toward the standard 8.0-hour daily goal.
-- **Manager & Admin Oversight:** Company leadership can view team-wide progress bars, completed task metrics, and inspect individual timesheets.
-- **Standup Formatter:** 1-click clipboard button that formats today's logged work into a clean Slack/Teams standup message.
-
-### 4. 💬 CS Hub & Customer Feedback Ingestion
-- **CSAT & NPS Collection:** Collect ratings, sentiment, and user comments via API or embeddable survey widgets.
-- **Triage to Backlog:** Escalate customer feature requests and reported bugs directly to engineering teams.
-- **Product-Scoped Analytics:** Track satisfaction scores across individual product releases.
-
-### 5. 🤖 Auto-Ticket Automation Engine
-- **Configurable Rule Engine:** Create custom `AutoTicketRule` triggers (e.g. *If error occurrences exceed 10 hits within 15 minutes, automatically file a Critical Bug*).
-- **Background Cron Evaluation:** Run via `python manage.py evaluate_rules [--dry-run]` to continuously safeguard reliability.
-- **Deduplication Safeguards:** Tracks execution logs to prevent spamming duplicate tickets for the same error surge.
-
-### 6. 🔔 Discord Webhooks & Team Notifications
-- **Real-Time Webhook Dispatch:** Post rich embeds to product-specific Discord channels on ticket creation, status changes, and critical incidents.
-- **Native User Mentions:** Maps user profiles to Discord IDs (`<@discord_id>`) for direct attention and notification routing.
-
-### 7. 🕒 Attendance, Leave & Payroll
-- **Attendance:** One-click check-in and check-out (asking first, with your time worked), a live day counter, lateness bands that feed pay, a month sheet, a team view, correction requests that owners and admins approve, and reminders to check in and out.
-- **Leave:** Leave types with yearly allowances and per-spell caps, a live paid/unpaid preview when you apply, a team calendar, and an approvals queue where approvers can adjust dates and the split.
-- **Payroll:** Monthly salaries divided over each 27th–26th cycle's working days, cycle preview, locked runs, payslips that show how every figure was worked out, and company holidays.
-
-### 8. 🔎 Search, Notifications & Presence
-- **Ctrl K search** across tickets, errors, products and pages, limited to what you can open.
-- **Notifications** in the app (grouped by day, filterable) and as web push, with a switch per kind in your profile. **Who is online** in the top bar.
-- **Keyboard shortcuts:** `g` then a letter jumps between pages, `c` makes a ticket, `t` flips the theme, `[` folds the sidebar, `?` lists them all. They use ⌘ on a Mac and Ctrl elsewhere.
-- **What's new:** a searchable timeline of every release, each with its own name, fed by `CHANGELOG.md`.
-
-### 9. 🙂 A Friendly Interface
-- A greeting that changes with the time of day, an on-time streak, milestone messages, and small celebrations when you finish things.
-- Light and dark themes with a smooth switch, animated sidebar, tooltips on icon buttons, and a toast for every action.
-- A profile page for you and a page for each colleague, a command palette that can also run actions, and export to CSV.
-
-### 10. 🛡️ Two-Tier Multi-Tenancy & Access Control
-- **Layer 1 (Company Isolation):** Complete tenant partitioning via `Company` and `Membership` roles (`Owner`, `Admin`, `Developer`, `Support`, `Viewer`).
-- **Layer 2 (Per-Product RBAC):** Fine-grained `ProductAccess` controls ensuring developers and support agents only see products and tickets they have been explicitly granted.
-
----
-
-## 🚀 Quickstart Guide
-
-### Prerequisites
-- **Python 3.12+**
-- **SQLite 3** (Default) or PostgreSQL
-- Git
-
-### Local Setup (Virtual Environment)
+## 🚀 Quick start
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/Everest1508/product-quality-platform.git
 cd product-quality-platform
-
-# 2. Create and activate a Python virtual environment
-python3 -m venv venv
-source venv/bin/activate  # On Windows use: venv\Scripts\activate
-
-# 3. Install dependencies
+python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-
-# 4. Migrate, load the Acme Corp demo workspace and create a superuser
-./bootstrap.sh
-
-# 5. Start the development server
-python manage.py runserver 8010
+./bootstrap.sh                      # migrate, demo workspace, superuser
+python manage.py runserver 8010     # daphne serves HTTP and WebSockets
 ```
 
-### Send errors from your own app
+Then run the React app next to it ([its README](https://github.com/RandomKid24/product-quality-platform-fe)) and sign in as `owner` / `testpass123`.
 
-```bash
-pip install pq-befu        # Python (import pq_sdk); npm install pq-befu for Node
-```
+**Docker:** `docker-compose up --build` serves on <http://localhost:8011> with Redis. In production the container runs `daphne -b 0.0.0.0 -p 8011 core.asgi:application`.
 
-Not `pq-sdk`. Step-by-step, framework by framework: [docs/guides/using-the-sdk.md](docs/guides/using-the-sdk.md), or the **API** page of any product.
+Everything else, settings, scheduled jobs, deploying and troubleshooting, is in [docs/running-the-project.md](docs/running-the-project.md).
 
-Visit **[http://localhost:8010](http://localhost:8010)** and sign in as `owner` / `testpass123`.
+**Send errors from your own app:** `pip install pq-befu` (import `pq_sdk`) or `npm install pq-befu`. Not `pq-sdk`. Guide: [docs/guides/using-the-sdk.md](docs/guides/using-the-sdk.md).
 
-Edit a template or `templates/core/css/*.css` and refresh the browser: there is nothing to build.
-**The full guide, with settings, scheduled jobs, Docker, deploying and troubleshooting, is in
-[docs/running-the-project.md](docs/running-the-project.md).**
+## 👥 Who is online
+
+The web app asks `POST /api/web/v1/presence/beat/` about every 45 seconds while a tab is in use and every 60 while it is hidden or idle, and shows the list that comes back. No WebSocket is needed, so it works behind any proxy. A tab that stays silent for 75 seconds drops off the list. Details, numbers and the before and after: [docs/live-presence.md](docs/live-presence.md).
 
 ---
 
-## 🐳 Docker Setup
-
-Run the entire application in a container with persistent SQLite storage:
-
-```bash
-# Build and run with Docker Compose
-docker-compose up --build
-```
-
-The application will be accessible at **[http://localhost:8011](http://localhost:8011)**.
-
----
-
-## 👥 Demo Accounts & Personas
+## 🙂 Demo Accounts & Personas
 
 The `seed_data` management command wipes and initializes a complete demo workspace (**Acme Corp**) with 3 active products (*Checkout API*, *Mobile App*, *Billing Portal*), error logs, tickets, surveys, and timesheets.
 
@@ -328,90 +214,38 @@ python manage.py seed_data
 
 ---
 
-## 🎨 Tech Stack & Design Philosophy
-
-| Layer | Technology | Rationale |
-| :--- | :--- | :--- |
-| **Backend Framework** | **Django 6.0** | Robust ORM, built-in security protections, enterprise authentication, and bulletproof relational data modeling. |
-| **Pages** | **Django templates + HTMX + Alpine.js** | Every page is rendered by Django. HTMX swaps parts of a page without a reload, and Alpine.js handles small things like menus and tabs. |
-| **Look** | **Hand-written CSS** | A token file (`templates/core/css/_tokens.css`) holds the colours for light and dark themes; every stylesheet reads those tokens. No build tool. |
-| **Live features** | **Django Channels** | WebSockets for presence, notifications and the Serop inbox. |
-| **API Layer** | **Django REST Framework** | Token-authenticated ingestion endpoints with throttling, validation, and JSON schemas. |
-| **Database** | **SQLite / PostgreSQL** | Zero-config SQLite out of the box with total migration compatibility for production PostgreSQL. |
-
-> ### 💡 No front-end build
-> The interface is server-rendered on purpose: one codebase, nothing to compile, and a deploy is a Python rebuild. The CSS lives in a few files under `templates/core/css/` and reads colour tokens, which is what makes the dark theme work on every page at once.
-
----
-
-## 📁 Repository Structure
-
-```text
-product-quality-platform/
-├── apps/
-│   ├── accounts/       # User model, multi-tenant Company, Membership, & Auth views
-│   ├── automation/     # Auto-ticket threshold rules & cron evaluation engine
-│   ├── attendance/     # Check-in/out, lateness, corrections, team and timesheet views
-│   ├── leave/          # Leave types, paid/unpaid split, calendar, approvals
-│   ├── payroll/        # Pay cycles, runs, payslips, salaries, holidays
-│   ├── notifications/  # In-app and web-push notifications
-│   ├── presence/       # Who is online (WebSocket)
-│   ├── core/           # Middleware, tenant-scoped base models, search, PWA
-│   ├── dashboards/     # Executive stats, needs-attention list, activity audit log
-│   ├── dsr/            # Daily Status Report spreadsheet, auto-logger, & standup export
-│   ├── errors/         # Error groups, occurrences, stack traces, & triage views
-│   ├── feedback/       # Customer Success Hub, CSAT / NPS surveys, & feedback ingestion
-│   ├── ingestion/      # Public API (/api/v1/) with per-product APIKey authentication
-│   ├── products/       # Product management, versioning, Discord webhooks, & RBAC access
-│   └── tickets/        # Kanban board, list view, ticket lifecycle, comments, & assignments
-├── core/
-│   ├── settings.py     # Global Django configuration & security parameters
-│   ├── urls.py         # Root URL routing table
-│   ├── asgi.py         # ASGI app: HTTP plus the WebSocket routes
-│   └── wsgi.py         # WSGI entry point (no WebSockets)
-├── docs/               # Running the project, the feature guide, user guides
-├── templates/          # Every page, plus the shared CSS in templates/core/css/
-├── bootstrap.sh        # Migrate, seed demo data, create a superuser
-├── docker-compose.yml  # Local container orchestration
-├── Dockerfile          # Multi-stage production container image
-├── entrypoint.sh       # Container migration & startup script
-└── requirements.txt    # Python package dependencies
-```
-
----
-
-## 🧪 Testing & Verification
-
-Run the test suite using Django's test runner:
+## 🧪 Testing
 
 ```bash
-# Run tests across all platform applications
-python manage.py test apps
-
-# Run tests for a specific module (e.g. Tickets access control)
-python manage.py test apps.tickets
-
-# Run tests for ingestion API
-python manage.py test apps.ingestion
-
+python manage.py test apps            # whole suite, about 3.5 minutes
+python manage.py test apps.tickets    # one app
+python manage.py check                # expect only staticfiles.W004
 ```
 
-One test (`test_signup_creates_user`) fails on a clean checkout because the self-serve signup route does not exist; it is not a regression.
+One test (`test_signup_creates_user`) fails on a clean checkout because self-serve signup does not exist. It is not a regression.
 
----
+## 📁 Repository layout
+
+```text
+apps/        accounts, tickets, errors, products, dsr, feedback, automation, ingestion,
+             attendance, leave, payroll, notifications, presence, dashboards, webapi, serop, core
+core/        settings, urls, asgi (HTTP + WebSockets), wsgi
+docs/        running the project, feature guide, how-tos, live presence
+CHANGELOG.md the in-app "What's new" reads this file
+```
 
 ## 📚 Documentation
 
 | Where | What |
 | :--- | :--- |
-| [docs/running-the-project.md](docs/running-the-project.md) | Install, run, configure, schedule jobs, use Docker, deploy, troubleshoot. |
-| [docs/feature-guide.md](docs/feature-guide.md) | What was added, when, why, and how to use it, with a release timeline. |
-| [docs/guides/](docs/guides/README.md) | How-tos for the people using the app: attendance, DSR, tickets, home and reports, presence. |
-| [CHANGELOG.md](CHANGELOG.md) | Every release, each with its own name. The same text feeds the in-app **What's new**. |
-| [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md) | How the code is organised and the rules each area follows, for anyone changing it. |
-
----
+| [docs/running-the-project.md](docs/running-the-project.md) | Install, run, configure, schedule jobs, Docker, deploy, troubleshoot |
+| [docs/live-presence.md](docs/live-presence.md) | Who is online: the heartbeat, its cost, the optional socket |
+| [docs/feature-guide.md](docs/feature-guide.md) | What was added, when and why |
+| [docs/guides/](docs/guides/README.md) | How-tos for the people using the app |
+| [crm_api.md](crm_api.md) | The web API plan |
+| [CHANGELOG.md](CHANGELOG.md) | Every release; also feeds the in-app **What's new** |
+| [CLAUDE.md](CLAUDE.md), [AGENTS.md](AGENTS.md) | How the code is organised and its rules |
 
 ## 📄 License
 
-This project is licensed under the **MIT License**. Feel free to use, modify, and distribute it in your own software.
+MIT. Use, change and share it.

@@ -11,12 +11,14 @@ The badge in the panel shows how the page is connected:
 
 | Badge | Meaning |
 |---|---|
-| Live | A WebSocket is open. Changes arrive at once. |
-| Every 25s | The WebSocket is blocked, so the page asks the server every 25 seconds. |
-| Connecting | The first attempt is still running. |
+| Live | The last check worked. The list refreshes about every 45 to 60 seconds. |
+| Paused | The last check failed. The app tries again, waiting longer each time. |
+| Connecting | The first check is still running. |
 | Offline | You are signed out or have no workspace. |
 
-## If it says "Every 25s" for good
+## Optional: the live socket
+
+The app now uses the timer above, see [live-presence.md](../live-presence.md). The steps below are only for turning the WebSocket on again.
 
 The WebSocket needs the proxy in front of the app to pass the `Upgrade`
 header. With nginx:

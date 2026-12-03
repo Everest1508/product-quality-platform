@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="PQ Platform backend: the API behind the team's tickets, errors, projects and day" font-family="ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<style>
+.beat{stroke-dasharray:1400;stroke-dashoffset:1400;animation:draw 5s ease-in-out infinite}
+@keyframes draw{0%{stroke-dashoffset:1400;opacity:1}55%{stroke-dashoffset:0;opacity:1}85%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:1400;opacity:0}}
+.dot{animation:pulse 2.5s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.grid{animation:drift 20s linear infinite}
+@keyframes drift{to{transform:translateX(-60px)}}
+.rise{opacity:0;animation:rise 1.2s ease-out .3s forwards}
+.rise2{opacity:0;animation:rise 1.2s ease-out .7s forwards}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.beat{stroke-dashoffset:0}.rise,.rise2{opacity:1}}
+</style>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset=".6" stop-color="#16315a"/><stop offset="1" stop-color="#0e7490"/></linearGradient></defs>
+<rect width="1200" height="300" rx="20" fill="url(#bg)"/>
+<g class="grid" stroke="#fff" stroke-opacity=".06"><path d="M0 60H1300M0 120H1300M0 180H1300M0 240H1300"/><path d="M0 0V300M60 0V300M120 0V300M180 0V300M240 0V300M300 0V300M360 0V300M420 0V300M480 0V300M540 0V300M600 0V300M660 0V300M720 0V300M780 0V300M840 0V300M900 0V300M960 0V300M1020 0V300M1080 0V300M1140 0V300M1200 0V300M1260 0V300"/></g>
+<path class="beat" d="M0 232H300L330 232L350 190L375 262L400 160L430 232H700L725 232L745 205L765 245L785 232H1200" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle class="dot" cx="1160" cy="60" r="6" fill="#4ade80"/>
+<text class="rise" x="64" y="118" fill="#fff" font-size="54" font-weight="700">PQ Platform</text>
+<text class="rise2" x="64" y="162" fill="#cbd5e1" font-size="24">The API behind tickets, errors, projects and the team's day</text>
+<text class="rise2" x="64" y="196" fill="#67e8f9" font-size="18" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">Django 6 · Django REST Framework · Channels · /api/web/v1</text>
+</svg>
