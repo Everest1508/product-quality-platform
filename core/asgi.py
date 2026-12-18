@@ -24,7 +24,7 @@ from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
 from channels.security.websocket import AllowedHostsOriginValidator  # noqa: E402
 from django.urls import path  # noqa: E402
 
-from apps.presence.consumers import PresenceConsumer  # noqa: E402
+from apps.presence.consumers import PingConsumer, PresenceConsumer  # noqa: E402
 from apps.serop.routing import websocket_urlpatterns as serop_urls  # noqa: E402
 
 # Requested CardSnap erasures finish by themselves once their waiting time is over; no cron needed.
@@ -39,6 +39,8 @@ application = ProtocolTypeRouter({
             "ws/presence/",
             AllowedHostsOriginValidator(AuthMiddlewareStack(PresenceConsumer.as_asgi())),
         ),
+        # Connectivity check, no login. Tells a proxy/origin problem from a session problem.
+        path("ws/ping/", PingConsumer.as_asgi()),
         *serop_urls,
     ]),
 })

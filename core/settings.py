@@ -263,7 +263,9 @@ if REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
-            "CONFIG": {"hosts": [REDIS_URL]},
+            # channels_redis blocks on a 5 s BZPOPMIN; redis-py 8 also times a read out at 5 s,
+            # so an idle socket crashed with 1011. Keep the client timeout above the block time.
+            "CONFIG": {"hosts": [{"address": REDIS_URL, "socket_timeout": 30}]},
         },
     }
 else:

@@ -54,6 +54,19 @@ class PresenceConsumer(AsyncJsonWebsocketConsumer):
         await self.channel_layer.group_discard(self.notify_group, self.channel_name)
         await self._broadcast()
 
+    async def receive(self, text_data=None, bytes_data=None, **kwargs):
+        # Empty or binary frames carry nothing for us; the base class raises (1011) on them.
+        if text_data:
+            await super().receive(text_data=text_data, **kwargs)
+
+    @classmethod
+    async def decode_json(cls, text_data):
+        # A frame that is not JSON is ignored (receive_json drops unknown content), not a 1011 crash.
+        try:
+            return await super().decode_json(text_data)
+        except ValueError:
+            return None
+
     async def receive_json(self, content, **kwargs):
         kind = content.get("type") if isinstance(content, dict) else None
         if kind in ("ping", "activity") and not await self._still_member():
@@ -142,3 +155,20 @@ class PresenceConsumer(AsyncJsonWebsocketConsumer):
         row.last_seen = timezone.now()
         row.save(update_fields=["path", "activity", "is_active", "last_seen"])
         return changed
+
+
+class PingConsumer(AsyncJsonWebsocketConsumer):
+    """Connectivity check for /ws/ping/: no login, no database, no channel layer.
+
+    Send "ping" or {"type": "ping"}; get "pong" or {"type": "pong", "at": <iso time>} back.
+    It tells a proxy or origin problem (this fails too) from a session problem (only
+    /ws/presence/ fails). It carries no data, and ignores anything else.
+    """
+
+    async def receive(self, text_data=None, bytes_data=None, **kwargs):
+        if not text_data or len(text_data) > 200:
+            return
+        if text_data.strip().lower() == "ping":
+            await self.send(text_data="pong")
+        elif '"ping"' in text_data:
+            await self.send_json({"type": "pong", "at": timezone.now().isoformat()})
