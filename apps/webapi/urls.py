@@ -78,6 +78,7 @@ urlpatterns = [
     path("v1/notifications/push/subscribe/", system.PushSubscribeView.as_view()),
     path("v1/notifications/push/unsubscribe/", system.PushUnsubscribeView.as_view()),
     path("v1/presence/beat/", system.PresenceBeatView.as_view()),
+    path("v1/presence/ticket/", system.PresenceTicketView.as_view()),
     path("v1/version/", system.VersionView.as_view()),
     path("v1/changelog/", system.ChangelogView.as_view()),
     path("v1/errors/", error_groups.ErrorListView.as_view()),

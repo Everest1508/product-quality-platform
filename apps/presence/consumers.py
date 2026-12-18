@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import parse_qs
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -27,10 +28,18 @@ class PresenceConsumer(AsyncJsonWebsocketConsumer):
 
     async def connect(self):
         user = self.scope.get("user")
+        company_id = None
+        ticket = parse_qs(self.scope.get("query_string", b"").decode()).get("ticket", [""])[0]
+        if ticket:
+            # Cross-site page (no session cookie here): see presence.service.make_ticket.
+            found = await database_sync_to_async(service.read_ticket)(ticket)
+            if found:
+                user, company_id = found
         if user is None or not user.is_authenticated:
             await self.close(code=4401)
             return
-        company_id = await self._company_id(user)
+        if company_id is None:
+            company_id = await self._company_id(user)
         if company_id is None:
             await self.close(code=4403)
             return

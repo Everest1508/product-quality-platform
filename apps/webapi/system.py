@@ -119,6 +119,18 @@ class PresenceBeatView(CompanyAPIView):
         return Response({"users": presence.beat(request.user, request.company, request.data)})
 
 
+class PresenceTicketSerializer(serializers.Serializer):
+    ticket = serializers.CharField(help_text="Open /ws/presence/?ticket=<this> within 60 seconds.")
+    expires_in = serializers.IntegerField(help_text="Seconds the ticket is good for.")
+
+
+class PresenceTicketView(CompanyAPIView):
+    @extend_schema(request=None, responses={200: PresenceTicketSerializer, **ERRORS})
+    def post(self, request):
+        """For a page on another host than the API, whose session cookie the socket cannot see."""
+        return Response({"ticket": presence.make_ticket(request.user, request.company.pk), "expires_in": presence.TICKET_MAX_AGE})
+
+
 class VersionView(WebAPIView):
     @extend_schema(operation_id="app_version", responses={200: VersionInfoSerializer, 401: ERRORS[401]})
     def get(self, request):

@@ -199,3 +199,40 @@ class PresenceSocketTest(TransactionTestCase):
 
 
 
+
+
+class PresenceTicketTest(PresenceSocketTest):
+    """A page on another host has no session cookie here; a short-lived ticket stands in for it."""
+
+    def communicator_with(self, query):
+        from core.asgi import application
+
+        return WebsocketCommunicator(application, f"/ws/presence/?{query}", headers=[(b"origin", b"http://localhost")])
+
+    def test_ticket_opens_the_socket_without_a_cookie(self):
+        ticket = service.make_ticket(self.ann, self.company.pk)
+
+        async def run():
+            comm = self.communicator_with(f"ticket={ticket}")
+            connected, _ = await comm.connect()
+            self.assertTrue(connected)
+            self.assertEqual((await comm.receive_json_from())["event"], "presence")
+            await comm.disconnect()
+
+        async_to_sync(run)()
+
+    def test_bad_ticket_is_refused(self):
+        async def run():
+            comm = self.communicator_with("ticket=nope")
+            connected, code = await comm.connect()
+            self.assertFalse(connected)
+            self.assertEqual(code, 4401)
+
+        async_to_sync(run)()
+
+    def test_ticket_for_a_company_the_user_left_is_refused(self):
+        ticket = service.make_ticket(self.ann, self.other.pk)  # ann is not in "other"
+        self.assertIsNone(service.read_ticket(ticket))
+
+    def test_ticket_endpoint_needs_sign_in(self):
+        self.assertEqual(Client().post("/api/web/v1/presence/ticket/", HTTP_HOST="localhost").status_code, 401)

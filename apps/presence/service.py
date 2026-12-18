@@ -175,3 +175,29 @@ def beat(user, company, body):
         except Exception:
             logger.warning("presence broadcast failed", exc_info=True)
     return users
+
+
+# A browser on another host (the Vercel app) has no session cookie for the socket's host, so it
+# asks the API (which it can call) for a short-lived ticket and opens the socket with it.
+TICKET_SALT = "presence-ws"
+TICKET_MAX_AGE = 60
+
+
+def make_ticket(user, company_id):
+    from django.core import signing
+    return signing.dumps({"u": user.pk, "c": company_id}, salt=TICKET_SALT)
+
+
+def read_ticket(token):
+    """(user, company_id) for a good ticket of a person still in that company, else None."""
+    from django.contrib.auth import get_user_model
+    from django.core import signing
+    from apps.accounts.models import Membership
+    try:
+        data = signing.loads(token, salt=TICKET_SALT, max_age=TICKET_MAX_AGE)
+        user = get_user_model().objects.get(pk=data["u"], is_active=True)
+    except (signing.BadSignature, KeyError, get_user_model().DoesNotExist):
+        return None
+    if not Membership.objects.filter(user=user, company_id=data["c"]).exists():
+        return None
+    return user, data["c"]
