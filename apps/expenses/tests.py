@@ -87,3 +87,12 @@ class PayCycleTest(TestCase):
         got = sorted(e.date for e in f.apply(Expense.objects.all()))
         self.assertEqual(got, [date(2026, 9, 27), date(2026, 10, 26)])
 
+    def test_the_list_is_newest_first_unless_asked_for_oldest(self):
+        from apps.expenses.filters import Filters
+
+        co = Company.objects.create(name="Acme", slug="acme")
+        u = User.objects.create_user("p", password="x")
+        for day in (5, 20, 12):
+            Expense.objects.create(company=co, amount_paise=100, date=date(2026, 10, day), paid_by=u, created_by=u)
+        days = lambda **more: [e.date.day for e in service.ledger(co, Filters({"month": "all", **more}))["rows"]]
+        self.assertEqual((days(), days(sort="date"), days(sort="junk")), ([20, 12, 5], [5, 12, 20], [20, 12, 5]))

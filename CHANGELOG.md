@@ -10,6 +10,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [2.4.0] "Razorbill" — 2026-12-29 · check-ins show at once, and expenses sort by date
+
+> In short: Who is online now shows a check-in or check-out straight away, and expenses can be listed oldest first.
+
+### New
+
+- **Sort expenses by date.** Choose newest first or oldest first above the list.
+
+### Fixed
+
+- **Check-ins and check-outs show at once in Who is online.** Before, the list could stay out of date until somebody opened, closed or moved around the app.
+
 ## [2.3.0] "Quetzal" — 2026-12-29 · holidays are proper days off
 
 > In short: Company holidays are now paid days off with no check-in and no late fee, and one team trip expense can hold several costs.

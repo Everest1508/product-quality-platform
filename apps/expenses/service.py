@@ -77,7 +77,8 @@ def ledger(company, f):
 
     every = Expense.objects.filter(company=company)
     qs = f.apply(every)
-    rows = list(qs.select_related("paid_by").annotate(comment_count=Count("comments"))[:LIST_LIMIT])
+    order = ("date", "id") if f.oldest_first else ("-date", "-id")
+    rows = list(qs.order_by(*order).select_related("paid_by").annotate(comment_count=Count("comments"))[:LIST_LIMIT])
 
     paid = list(qs.values("paid_by").annotate(t=Sum("amount_paise")).order_by("-t"))
     people = User.objects.in_bulk([r["paid_by"] for r in paid])

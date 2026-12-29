@@ -47,6 +47,8 @@ class Filters:
         paid = params.get("paid_by", "")
         self.paid_by = row_id(paid)
         self.q = (params.get("q") or "").strip()[:100]
+        # Only the list reads this: the CSV is always oldest first.
+        self.oldest_first = params.get("sort") == "date"
 
     def apply(self, qs):
         if self.month != "all":

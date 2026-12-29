@@ -120,6 +120,41 @@ class PresenceSocketTest(TransactionTestCase):
 
         async_to_sync(run)()
 
+    def test_a_check_in_and_a_check_out_reach_colleagues_at_once(self):
+        from datetime import timedelta
+
+        from channels.db import database_sync_to_async
+        from django.utils import timezone
+
+        from apps.attendance.models import AttendanceRecord, punch
+
+        bob = get_user_model().objects.get(username="bob")
+        company = Membership.objects.get(user=bob).company
+
+        async def run():
+            ann, bobs = self.communicator("ann"), self.communicator("bob")
+            await ann.connect()
+            await ann.receive_json_from()
+            await bobs.connect()
+            await ann.receive_json_from()  # ann hears that bob joined
+
+            async def seen():
+                update = await ann.receive_json_from()
+                return next(u for u in update["users"] if u["username"] == "bob")["clocked_in_at"]
+
+            await database_sync_to_async(punch)(company, bob, timezone.now() - timedelta(minutes=2))
+            self.assertIsNotNone(await seen())
+            await database_sync_to_async(punch)(company, bob)
+            self.assertIsNone(await seen())
+            # Another day's record says nothing about now.
+            await database_sync_to_async(AttendanceRecord.objects.create)(
+                company=company, user=bob, date=timezone.localdate() - timedelta(days=3))
+            self.assertTrue(await ann.receive_nothing())
+            await ann.disconnect()
+            await bobs.disconnect()
+
+        async_to_sync(run)()
+
     def test_activity_is_labelled_by_the_server_and_seen_by_colleagues(self):
         async def run():
             ann = self.communicator("ann")

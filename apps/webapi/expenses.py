@@ -98,7 +98,7 @@ class CategoryTotalSerializer(serializers.Serializer):
 class LedgerSerializer(serializers.Serializer):
     month = serializers.CharField(help_text="The cycle shown, or all.")
     period_label = serializers.CharField()
-    results = ExpenseSerializer(many=True, help_text=f"At most {service.LIST_LIMIT}, newest first.")
+    results = ExpenseSerializer(many=True, help_text=f"At most {service.LIST_LIMIT}, newest first unless `sort=date`.")
     count = serializers.IntegerField()
     limited = serializers.BooleanField()
     total = MoneyField(help_text="Of everything matching, not only the rows sent.")
@@ -176,8 +176,11 @@ def _save(request, data, expense=None):
     return service.save_expense(form, request.company, request.user, expense)
 
 
+SORT = OpenApiParameter("sort", str, enum=["date", "-date"], description="date is oldest first. Default -date.")
+
+
 class ExpenseListView(CompanyAdminAPIView):
-    @extend_schema(operation_id="expenses_list", parameters=FILTERS, responses={200: LedgerSerializer, **ERRORS})
+    @extend_schema(operation_id="expenses_list", parameters=[*FILTERS, SORT], responses={200: LedgerSerializer, **ERRORS})
     def get(self, request):
         filters = Filters(request.GET)
         data = service.ledger(request.company, filters)

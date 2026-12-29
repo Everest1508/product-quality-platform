@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import Membership
@@ -165,16 +166,34 @@ def beat(user, company, body):
     users = snapshot(company)
     if changed:
         # Tabs that do have a socket should hear about this one right away.
-        # Best effort: a Redis outage must not turn a recorded heartbeat into a 500.
-        try:
-            layer = get_channel_layer()
-            if layer is not None:
-                async_to_sync(layer.group_send)(
-                    f"presence_{company.pk}", {"type": "presence.changed", "users": users}
-                )
-        except Exception:
-            logger.warning("presence broadcast failed", exc_info=True)
+        _broadcast(company.pk, users)
     return users
+
+
+def _broadcast(company_id, users):
+    """Send the list to every open tab. Best effort: a Redis outage must not fail the write that caused it."""
+    try:
+        layer = get_channel_layer()
+        if layer is not None:
+            async_to_sync(layer.group_send)(
+                f"presence_{company_id}", {"type": "presence.changed", "users": users}
+            )
+    except Exception:
+        logger.warning("presence broadcast failed", exc_info=True)
+
+
+def attendance_changed(sender, instance, **kwargs):
+    """The list shows who is checked in, so any change to today's attendance (a punch, an approved
+    correction, an admin's edit) sends it again, once the change is saved."""
+    if instance.date != timezone.localdate():
+        return
+
+    def send():
+        users = snapshot_for_company_id(instance.company_id)
+        if users:
+            _broadcast(instance.company_id, users)
+
+    transaction.on_commit(send, robust=True)
 
 
 # A browser on another host (the Vercel app) has no session cookie for the socket's host, so it
