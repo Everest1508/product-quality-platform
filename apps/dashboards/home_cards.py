@@ -50,7 +50,7 @@ def team_board(company, today):
         leave_today.setdefault(lv.user_id, lv)
 
     shift = att.shift_for(company)
-    weekly_off = shift.is_weekly_off(today)
+    weekly_off = shift.is_weekly_off(today) or bool(att.holiday_on(company, today))
     rows, counts = [], {"in": 0, "out": 0, "leave": 0, "not_in": 0, "late": 0}
     for r in att.get_team_today(company, today):
         rec = r["record"]

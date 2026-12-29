@@ -22,6 +22,7 @@ class AttendanceSerializer(serializers.Serializer):
     check_out = serializers.DateTimeField(allow_null=True)
     today_minutes = serializers.IntegerField(help_text="Worked today, less the break.")
     is_weekly_off = serializers.BooleanField()
+    holiday = serializers.CharField(allow_blank=True, help_text="Today's company holiday, or blank.")
     on_leave_today = serializers.BooleanField()
     month_label = serializers.CharField()
     present_days = serializers.IntegerField(help_text="This month.")

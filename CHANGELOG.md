@@ -10,6 +10,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Each release sta
 with a line beginning `> In short:` that says what it is about in one sentence, then
 New, Better, Fixed and Security lists. Older releases are below the newest.
 
+## [2.3.0] "Quetzal" — 2026-12-29 · holidays are proper days off
+
+> In short: Company holidays are now paid days off with no check-in and no late fee, and one team trip expense can hold several costs.
+
+### New
+
+- **Several costs in one team trip expense.** Choose Team trip when you add an expense, list each cost and what it was for, and the total is worked out for you.
+
+### Better
+
+- **There is no check-in on a company holiday.** The day is paid like a weekly off, so there is nothing to record. If you had already checked in before the holiday was added, you can still check out.
+
+### Fixed
+
+- **A late arrival on a holiday no longer costs anything.** Work recorded on a company holiday could be charged a late fee or half a day of pay. Now it never is, the same as on a weekly off.
+
 ## [2.2.0] "Partridge" — 2026-12-02 · a check-out made by mistake can be undone
 
 > In short: A correction can now cancel a check-out for someone who is still working, and your day counts again from the original check-in.

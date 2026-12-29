@@ -122,8 +122,8 @@ class MyAttendanceSerializer(serializers.Serializer):
     person = PersonSerializer()
     shift = ShiftSerializer()
     today = AttendanceRecordSerializer(allow_null=True)
-    can_punch = serializers.BooleanField(help_text="False on a colleague's page.")
-    is_off_today = serializers.BooleanField()
+    can_punch = serializers.BooleanField(help_text="False on a colleague's page, and for a check-in on a holiday.")
+    is_off_today = serializers.BooleanField(help_text="Weekly off or holiday.")
     day_ends_at = serializers.DateTimeField(allow_null=True, help_text="When today becomes a full day.")
     missing_checkouts = DayRefSerializer(many=True, help_text="From any month.")
     records = AttendanceRecordSerializer(many=True, help_text="The month, newest first.")
@@ -330,13 +330,14 @@ class MeView(CompanyAPIView):
         for record in records:
             service.annotate_effective(record, shift)
         record = service.get_today_record(request.company, person)
+        holiday = service.holiday_on(request.company, today)
         week = service.week_strip(request.company, person, shift)
         mine = (AttendanceCorrection.objects.filter(company=request.company, user=request.user)
                 .select_related("user", "decided_by")[:5] if own else [])
         return Response(MyAttendanceSerializer({
             "month": key, "person": person, "shift": shift, "today": record,
-            "can_punch": own and (not record or record.check_in is None or record.check_out is None),
-            "is_off_today": shift.is_weekly_off(today), "day_ends_at": service.day_end_for(record, shift),
+            "can_punch": own and (not holiday if not record or record.check_in is None else record.check_out is None),
+            "is_off_today": shift.is_weekly_off(today) or bool(holiday), "day_ends_at": service.day_end_for(record, shift),
             "missing_checkouts": list(service.unclosed_days(request.company, person)), "records": records,
             "summary": service.month_summary(
                 records, shift, first, last, today,
@@ -349,9 +350,11 @@ class MeView(CompanyAPIView):
 class PunchView(CompanyAPIView):
     @extend_schema(request=PunchSerializer, responses={200: PunchResultSerializer, **WRITE_ERRORS})
     def post(self, request):
-        """Checks you in, or out. Safe to repeat: a third punch changes nothing."""
+        """Checks you in, or out. Safe to repeat: a third punch changes nothing. 409 on a company holiday."""
         notes = _read(PunchSerializer, request)["notes"]
         record, action, message = service.record_punch(request.company, request.user, notes)
+        if action == "holiday":
+            raise ApiError("conflict", message, 409)
         return Response(PunchResultSerializer({"action": action, "message": message, "today": record},
                                               context=_context(request)).data)
 

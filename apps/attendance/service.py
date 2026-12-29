@@ -19,6 +19,11 @@ from apps.leave.service import _holiday_dates as holiday_names, approved_leave_m
 from apps.core.timefmt import t12
 
 
+def holiday_on(company, day):
+    """The name of the company holiday on `day`, or None."""
+    return holiday_names(company, day, day).get(day)
+
+
 def unclosed_days(company, user):
     """Days checked in but never closed out, newest first.
 
@@ -424,7 +429,10 @@ def lateness_for(record, shift=None):
         scheduled.hour * 60 + scheduled.minute
         - (shift.start_time.hour * 60 + shift.start_time.minute)
     )
-    return max(0, late)
+    # A company holiday is a paid day off, like a weekly off. Asked last, so only a late record costs a query.
+    if late <= 0 or holiday_on(getattr(record, "company", None), record.date):
+        return 0
+    return late
 
 
 def late_penalty_for(record, shift=None):
@@ -804,6 +812,13 @@ def _name(user):
 
 def record_punch(company, user, notes=""):
     """The person's own check-in or check-out: (record, action, message). Logs it and sends the receipt."""
+    today = timezone.localdate()
+    holiday = holiday_on(company, today)
+    if holiday:
+        # A holiday is a paid day off. A day opened before the holiday was added can still be closed.
+        record = get_today_record(company, user)
+        if not (record and record.check_in):
+            return None, "holiday", f"Today is a holiday: {holiday}. It is a paid day off, so there is no check-in."
     record, action = punch(company=company, user=user, notes=(notes or "")[:255])
     shift = shift_for(company)
 

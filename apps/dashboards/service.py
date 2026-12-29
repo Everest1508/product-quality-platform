@@ -725,7 +725,7 @@ def _personal_attendance(company, user, today):
     an admin notices, which is exactly the case nobody noticed.
     """
     from apps.attendance.models import AttendanceRecord
-    from apps.attendance.service import early_line, net_minutes_for, shift_for
+    from apps.attendance.service import early_line, holiday_on, net_minutes_for, shift_for
     from apps.leave.service import is_on_leave
 
     record = AttendanceRecord.objects.filter(
@@ -752,6 +752,8 @@ def _personal_attendance(company, user, today):
         "today_minutes": net_minutes_for(record, shift) if record and record.check_in else 0,
         # A weekly off day: the Today card still lets the person punch, but says it is optional.
         "is_weekly_off": shift.is_weekly_off(today),
+        # A company holiday is a paid day off with no check-in.
+        "holiday": holiday_on(company, today) or "",
         "on_leave_today": is_on_leave(company, user, today),
         "present_days": present_days,
         "worked_minutes": minutes,
