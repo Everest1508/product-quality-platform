@@ -4,7 +4,7 @@ from rest_framework.renderers import JSONRenderer
 
 from apps.webapi import (
     attendance, automation, cardsnap, costing, dashboards, dsr, error_groups, expenses, feedback,
-    home, inbox, leads, leave, mail, payroll, product_admin, profile, projects, reports,
+    home, inbox, leads, leave, licensing, mail, payroll, product_admin, profile, projects, reports,
     servers, session, system, team, tickets, todos, reminders,
 )
 from apps.webapi.base import SessionAuth, WebAPIView
@@ -121,6 +121,8 @@ urlpatterns = [
     path("v1/automation/rules/", automation.RuleListView.as_view()),
     path("v1/automation/rules/<int:pk>/", automation.RuleDetailView.as_view()),
     path("v1/automation/rules/<int:pk>/toggle/", automation.RuleToggleView.as_view()),
+    path("v1/licences/", licensing.LicenceListView.as_view()),
+    path("v1/licences/check/", licensing.LicenceCheckView.as_view()),
     path("v1/costing/", costing.EstimateListView.as_view()),
     path("v1/costing/calc/", costing.EstimateCalcView.as_view()),
     path("v1/costing/<int:pk>/", costing.EstimateDetailView.as_view()),

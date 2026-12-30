@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.reports",
     "apps.appauth",
+    "apps.licensing",
     "drf_spectacular",  # OpenAPI schema for the web API
 ]
 
